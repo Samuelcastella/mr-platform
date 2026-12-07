@@ -175,6 +175,65 @@ try {
     "Control Center establece sesión StaffUser y CSRF"
   );
 
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8xUAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
+  const catalog = await fetch(centerBase + "/catalog", {headers:{cookie:cookies}});
+  const catalogHtml = await catalog.text();
+  ok(catalog.status === 200 && catalogHtml.includes('type="file" name="photo"') &&
+     catalogHtml.includes('enctype="multipart/form-data"'), "catálogo ofrece selector de fotos nativo");
+
+  const productName = "Foto catálogo CI " + crypto.randomUUID().slice(0,8);
+  const photoForm = new FormData();
+  for (const [key,value] of Object.entries({
+    csrf,name:productName,category:"Pruebas",commercialModel:"third_party",defaultCondition:"new",
+    status:"draft",sku:"PHOTO-"+crypto.randomUUID(),price:"550",stock:"0"
+  })) photoForm.set(key,value);
+  photoForm.set("photo",new Blob([png],{type:"image/png"}),"producto.png");
+  const submitPhoto = async()=>fetch(centerBase+"/catalog/products",{
+    method:"POST",headers:{cookie:cookies},body:photoForm,redirect:"manual"
+  });
+  photoForm.set("photo",new Blob(["No es una imagen."],{type:"image/png"}),"falsa.png");
+  const rejectedPhoto = await submitPhoto();
+  ok(rejectedPhoto.headers.get("location")==="/catalog?n=photo","rechaza archivo que no es imagen");
+  photoForm.set("photo",new Blob([png],{type:"image/png"}),"producto.png");
+  const createdPhoto = await submitPhoto();
+  ok(createdPhoto.headers.get("location")==="/catalog?n=created","crea borrador con foto desde Control Center");
+  const listing=await fetch(centerBase+"/catalog",{headers:{cookie:cookies}});
+  const listingText=await listing.text();
+  const key=listingText.match(/src="\/catalog\/photo\/([0-9a-f-]+)"/)?.[1]||"";
+  ok(Boolean(key),"la ficha incluye vista previa privada");
+  const adminPhoto=await fetch(centerBase+"/catalog/photo/"+key,{headers:{cookie:cookies}});
+  ok(adminPhoto.ok&&adminPhoto.headers.get("content-type")==="image/png"&&
+     Buffer.from(await adminPhoto.arrayBuffer()).equals(Buffer.from(png)),"vista privada recupera los bytes de la foto");
+  const photoPath="/v1/catalog-photos/"+key;
+  ok((await fetch(apiBase+photoPath)).status===404,"la foto de borrador no sale al público");
+  const hiddenProducts=await jsonApi("/v1/products");
+  ok(Array.isArray(hiddenProducts.body.data)&&!hiddenProducts.body.data.some((x:any)=>x.name===productName),
+     "el listado público sin filtro oculta el borrador");
+  const {body:privateCatalog}=await jsonApi("/v1/internal/catalog",{headers:{cookie:cookies}});
+  const photoProduct=privateCatalog.data?.find((x:any)=>x.name===productName);
+  const id=Number(photoProduct?.id||0);
+  const extraForm=new FormData();
+  extraForm.set("csrf",csrf);
+  extraForm.set("photo",new Blob([png],{type:"image/png"}),"segunda.png");
+  const added=await fetch(centerBase+"/catalog/products/"+id+"/images",{
+    method:"POST",headers:{cookie:cookies},body:extraForm,redirect:"manual"
+  });
+  ok(added.headers.get("location")==="/catalog?n=image","agrega otra foto a una ficha existente");
+  const publish=await fetch(centerBase+"/catalog/products/"+id+"/status",{
+    method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,status:"active"}),redirect:"manual"
+  });
+  ok(publish.headers.get("location")==="/catalog?n=updated","publica producto desde Control Center");
+  const publicProducts=await jsonApi("/v1/products?status=active");
+  const publishedPhoto=publicProducts.body.data?.find((x:any)=>x.name===productName);
+  ok(publishedPhoto?.images?.length===2&&publishedPhoto.images[0].url==="/api"+photoPath,
+     "listado muestra ambas fotos cuando se publica");
+  const publicPhoto=await fetch(apiBase+photoPath);
+  ok(publicPhoto.ok&&publicPhoto.headers.get("content-type")==="image/png","foto publicada disponible al público");
+  await fetch(centerBase+"/catalog/products/"+id+"/status",{
+    method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,status:"draft"}),redirect:"manual"
+  });
+  ok((await fetch(apiBase+photoPath)).status===404,"al retirar publicación la foto vuelve a estar oculta");
+
   const dashboard = await fetch(centerBase + "/", {
     headers: { cookie: cookies }
   });
