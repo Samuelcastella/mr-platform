@@ -1,7 +1,22 @@
+import { ensureRecoverySchema, redeemStaffRecovery } from "./staff-recovery";
+
 type DB = any;
 
 const COOKIE_NAME = "mrstaff";
 const SESSION_HOURS = Math.max(1, Math.min(24, Number(Bun.env.STAFF_SESSION_HOURS || 8)));
+
+// Bound token lookups even when a caller can vary addresses/headers. This is a
+// per-instance guard; production ingress should also rate-limit this route.
+let recoveryWindow = 0;
+let recoveryAttempts = 0;
+function allowRecoveryAttempt() {
+  const window = Math.floor(Date.now() / 60_000);
+  if (recoveryWindow !== window) {
+    recoveryWindow = window;
+    recoveryAttempts = 0;
+  }
+  return recoveryAttempts++ < 120;
+}
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -532,6 +547,8 @@ export async function ensureAuthSchema(db: DB) {
       CHECK (status IN ('INVITED','ACTIVE','LOCKED','DISABLED'))
     )`;
 
+  if (Bun.env.STAFF_RECOVERY_ENABLED === "true") await ensureRecoverySchema(db);
+
   await db`
     CREATE TABLE IF NOT EXISTS permissions (
       code TEXT PRIMARY KEY,
@@ -761,24 +778,31 @@ async function login(req: Request, db: DB) {
   }
   if (!verified) return genericFailure("invalid_credentials");
 
-  resetLoginFailures(key);
-
   const token = randomToken(32);
   const csrf = randomToken(24);
   const maxAgeSeconds = SESSION_HOURS * 60 * 60;
   const userAgent = req.headers.get("user-agent") || "";
   const ip = clientAddress(req);
 
-  const sessionRows = await db`
-    INSERT INTO staff_sessions(
-      user_id, token_hash, csrf_hash, status, expires_at, user_agent_hash, ip_hash
-    )
-    VALUES(
-      ${Number(user.id)}, ${sha256(token)}, ${sha256(csrf)}, 'ACTIVE',
-      NOW() + (${SESSION_HOURS}::text || ' hours')::interval,
-      ${fingerprint(userAgent)}, ${fingerprint(ip)}
-    )
-    RETURNING id, expires_at`;
+  const sessionRows = await db.begin(async (tx: DB) => {
+    const locked = await tx`
+      SELECT id FROM staff_users
+      WHERE id = ${Number(user.id)} AND status = 'ACTIVE' AND password_hash = ${user.password_hash}
+      FOR UPDATE`;
+    if (!locked.length) return [];
+    return tx`
+      INSERT INTO staff_sessions(
+        user_id, token_hash, csrf_hash, status, expires_at, user_agent_hash, ip_hash
+      )
+      VALUES(
+        ${Number(user.id)}, ${sha256(token)}, ${sha256(csrf)}, 'ACTIVE',
+        NOW() + (${SESSION_HOURS}::text || ' hours')::interval,
+        ${fingerprint(userAgent)}, ${fingerprint(ip)}
+      )
+      RETURNING id, expires_at`;
+  });
+  if (!sessionRows.length) return genericFailure("invalid_credentials");
+  resetLoginFailures(key);
 
   await db`
     UPDATE staff_users
@@ -861,6 +885,20 @@ async function logout(req: Request, db: DB) {
 }
 
 export async function handleAuth(req: Request, url: URL, db: DB) {
+  if (url.pathname === "/v1/auth/recover-password" && req.method === "POST") {
+    if (Bun.env.STAFF_RECOVERY_ENABLED !== "true") return json({ error: "not_found" }, 404);
+    const size = Number(req.headers.get("content-length"));
+    if (!Number.isInteger(size) || size < 1 || size > 8192) return json({ error: "invalid_request" }, 400);
+    if (req.headers.get("content-type")?.split(";")[0] !== "application/json") {
+      return json({ error: "invalid_request" }, 400);
+    }
+    if (!allowRecoveryAttempt()) return json({ error: "too_many_attempts" }, 429, { "retry-after": "60" });
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "invalid_request" }, 400); }
+    const result = await redeemStaffRecovery(db, body?.token, body?.password, writeAuditEvent);
+    return result === "ok" ? json({ ok: true }) : json({ error: result }, 400);
+  }
+
   if (url.pathname === "/v1/security/bootstrap" && req.method === "POST") {
     return bootstrap(req, db);
   }
