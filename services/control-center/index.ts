@@ -1,3 +1,4 @@
+import { recoveryPage, recoveryScript } from "./staff-recovery-page";
 import { catalogPhotoForm, photoBase64, photoPicker, photoScript } from "./catalog-photo-form";
 import { integrationBaseline } from "./integration-matrix";
 import { renderWorkspaceFlowMap } from "./workspace-flow-map";
@@ -2600,11 +2601,38 @@ Bun.serve({
       return redirect("/vendor/catalog?n="+(result.response?.ok?"submitted":"error"));
     }
 
+    if(url.pathname==="/recover-password"||url.pathname==="/recover-password.js"){
+      const origin = Bun.env.STAFF_RECOVERY_ORIGIN;
+      if(Bun.env.STAFF_RECOVERY_ENABLED!=="true"||!origin) return json({error:"not_found"},404);
+      if(req.method==="GET"){
+        if(url.pathname==="/recover-password") return html(recoveryPage(css));
+        return new Response(recoveryScript,{headers:securityHeaders({
+          "content-type":"text/javascript; charset=utf-8","cache-control":"no-store"
+        })});
+      }
+      if(url.pathname!=="/recover-password"||req.method!=="POST") return json({error:"method_not_allowed"},405);
+      if(req.headers.get("origin")!==origin) return json({error:"origin_required"},403);
+      const length = Number(req.headers.get("content-length"));
+      if(!Number.isInteger(length)||length<1||length>8192||
+        req.headers.get("content-type")?.split(";")[0]!=="application/json"){
+        return json({error:"invalid_request"},400);
+      }
+      let body:any;
+      try{body=await req.json();}catch{return json({error:"invalid_request"},400);}
+      const result=await api("/v1/auth/recover-password",{method:"POST",body:{
+        token:body?.token,password:body?.password
+      }});
+      if(result.response?.ok)return json({ok:true});
+      const status=result.response?.status===400?400:result.response?.status===429?429:503;
+      return json({error:"recovery_unavailable"},status);
+    }
+
     if(url.pathname==="/login"&&req.method==="GET"){
       const existing=await readSession(req);
       if(existing)return redirect("/");
       const created=url.searchParams.get("created")==="1";
-      return html(loginPage(created?"Administrador creado. Inicia sesión con tu correo y contraseña.":""));
+      return html(loginPage(created?"Administrador creado. Inicia sesión con tu correo y contraseña.":
+        url.searchParams.get("recovered")==="1"?"Si acabas de cambiar tu contraseña, ya puedes iniciar sesión con la nueva.":""));
     }
 
     if(url.pathname==="/login"&&req.method==="POST"){
