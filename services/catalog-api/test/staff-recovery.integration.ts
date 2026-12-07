@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { SQL } from "bun";
 import { writeAuditEvent } from "../auth";
 import { issueStaffRecovery } from "../staff-recovery";
+import { gmailRecoveryDelivery } from "../staff-recovery-mail";
 
 const env = Bun.env;
 const api = new URL(env.API_BASE_URL || "http://127.0.0.1:3011");
@@ -26,7 +27,16 @@ const sink = async (to: string, link: string) => {
   assert.ok(link.startsWith(exampleOrigin + "/recover-password#"));
   links.push(new URL(link).hash.slice(1));
 };
-const issue = () => issueStaffRecovery(db, email.toUpperCase(), exampleOrigin, writeAuditEvent, sink);
+const fakeGmail = (async (_url: string, init: RequestInit) => {
+  const message = Buffer.from(JSON.parse(init.body as string).raw, "base64url").toString();
+  const [headers, encoded] = message.split("\r\n\r\n");
+  assert.ok(headers.split("\r\n").includes("To: " + email));
+  const link = Buffer.from(encoded, "base64").toString().split("\n\n").at(-1)!;
+  await sink(email, link);
+  return new Response(null, {status: 200});
+}) as typeof fetch;
+const gmail = gmailRecoveryDelivery("operator@example.test", "fake_credential_for_gmail_tests", fakeGmail);
+const issue = () => issueStaffRecovery(db, email.toUpperCase(), exampleOrigin, writeAuditEvent, gmail);
 const recover = (token: string, password = newPassword, origin = panel.origin) => fetch(new URL("/recover-password", panel), {
   method: "POST", headers: { origin, "content-type": "application/json" },
   body: JSON.stringify({ token, password })
