@@ -71,6 +71,28 @@ const run = code => vm.runInContext(code, context);
   assert.equal(statusNode.textContent, 'Guardado');
 
 
+  // The public feed can serialize the aggregate as binary-looking text
+  // while each variant still carries its numeric price.
+  context.fetch = async () => ({ ok: true, json: async () => ({ data: [
+    { id: 4, name: 'Jean de prueba', category: 'Ropa', currency: 'HNL',
+      price: '\u0000\u0001\u0000\u0002\u001e', stock: 2,
+      variants: [
+        { id: 42, size: '12', price: 45, currency: 'HNL', available: 1 },
+        { id: 41, size: '10', price: 30, currency: 'HNL', available: 1 },
+      ] },
+    { id: 5, name: 'Jean sin precio válido', currency: 'HNL',
+      price: null, stock: 0, variants: [] },
+    { id: 6, name: 'Jean con precio decimal', currency: 'HNL',
+      price: '30.50', stock: 1, variants: [] },
+  ] }) });
+  await run('syncCatalog()');
+  assert.equal(run("products.find(p=>p.id==='c4').price"), 30);
+  const expectedPrice = run("money(30,'HNL')");
+  assert.ok(run("cards(products.filter(p=>p.id==='c4'))").includes('<b>'+expectedPrice+'</b>'));
+  assert.ok(run("productView('c4')").includes('id="variantPrice">'+expectedPrice+'</b>'));
+  assert.match(run("productView('c5')"), /id="variantPrice">Precio por confirmar/);
+  assert.equal(run("products.find(p=>p.id==='c6').price"), 30.5);
+
   // Exact-variant purchase behavior: no product-level auto-selection.
   context.fetch = async () => ({ ok: true, json: async () => ({ data: [
     { id: 1, name: 'Camisa negra', category: 'Ropa', price: 320, stock: 3,

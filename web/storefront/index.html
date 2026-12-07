@@ -170,6 +170,26 @@ function openCategory(value){catalogCategory=value;catalogQuery='';if(location.h
 function filteredProducts(){return products.filter(p=>(catalogCategory==='Todos'||p.dept===catalogCategory)&&(!catalogQuery||(p.name+' '+p.dept).toLocaleLowerCase('es').includes(catalogQuery)))}
 const authoritativeStock={};
 const money=(n,c='HNL')=>new Intl.NumberFormat('es-HN',{style:'currency',currency:c,currencyDisplay:'narrowSymbol',minimumFractionDigits:0,maximumFractionDigits:2}).format(Number(n)||0);
+function catalogAmount(value){
+ if(typeof value!=='number' && (typeof value!=='string'||!/^\d+(?:\.\d+)?$/.test(value.trim())))return null;
+ const amount=Number(value);
+ return Number.isFinite(amount)&&amount>=0?amount:null;
+}
+function catalogPrice(item){
+ const amount=catalogAmount(item.price);
+ if(amount!==null)return amount;
+ const currency=item.currency||'HNL';
+ let lowest=null;
+ for(const variant of Array.isArray(item.variants)?item.variants:[]){
+  if((variant.currency||currency)!==currency)continue;
+  const price=catalogAmount(variant.price);
+  if(price!==null&&(lowest===null||price<lowest))lowest=price;
+ }
+ return lowest;
+}
+function displayedCatalogPrice(product){
+ return product?.price==null?'Precio por confirmar':money(product.price,product.currency);
+}
 const cart=function cart(){try{const list=JSON.parse(localStorage.mrCart||'[]');return Array.isArray(list)?list.filter(x=>x&&products.some(p=>p.id===x.id)&&Number.isSafeInteger(Number(x.q))&&Number(x.q)>0).map(x=>({id:x.id,q:Number(x.q),variantId:Number.isSafeInteger(Number(x.variantId))&&Number(x.variantId)>0?Number(x.variantId):null})):[]}catch{return[]}},save=c=>{localStorage.mrCart=JSON.stringify(c);count()},go=x=>location.hash='#/'+x;
 function lineKey(item){return item.id+':'+(item.variantId==null?'legacy':item.variantId)}
 function variantFor(product,item){return product&&Number.isSafeInteger(item.variantId)&&item.variantId>0?product.variants.find(v=>v.id===item.variantId)||null:null}
@@ -194,7 +214,7 @@ function cards(list=products){
  const stock=stockData(),favorites=favs();
  return '<div class="grid">'+list.map(p=>{
   const available=stock[p.id]||0,id=escapeHTML(p.id),name=escapeHTML(p.name),src=p.image?productImageURL(p.image):'';
-  return `<article class="card"><div class="photo"><a href="#/product/${encodeURIComponent(p.id)}" aria-label="Ver ${name}">${src?`<img src="${src}" alt="${name}" loading="lazy" decoding="async">`:'<img class="product-placeholder" src="/assets/monogram.svg" alt="Fotografía no disponible" loading="lazy">'}</a><button class="fav" data-product-id="${id}" aria-label="${favorites.includes(p.id)?'Quitar de favoritos':'Agregar a favoritos'}: ${name}" aria-pressed="${favorites.includes(p.id)}" onclick="toggleFav(this,this.dataset.productId)">${favorites.includes(p.id)?'♥':'♡'}</button></div><div class="body"><div class="meta">${escapeHTML(p.dept)}</div><h3><a class="product-name" href="#/product/${encodeURIComponent(p.id)}">${name}</a></h3><div class="stock ${available<=3?'low':''}">${available===0?'Agotado':available<=3?'Pocas unidades · '+available:'Disponible'}</div><div class="row"><b>${money(p.price,p.currency)}</b><button class="small" data-product-id="${id}" ${available===0?'disabled aria-disabled="true"':''} onclick="add(this.dataset.productId)">Elegir opciones <span aria-hidden="true">↗</span></button></div></div></article>`;
+  return `<article class="card"><div class="photo"><a href="#/product/${encodeURIComponent(p.id)}" aria-label="Ver ${name}">${src?`<img src="${src}" alt="${name}" loading="lazy" decoding="async">`:'<img class="product-placeholder" src="/assets/monogram.svg" alt="Fotografía no disponible" loading="lazy">'}</a><button class="fav" data-product-id="${id}" aria-label="${favorites.includes(p.id)?'Quitar de favoritos':'Agregar a favoritos'}: ${name}" aria-pressed="${favorites.includes(p.id)}" onclick="toggleFav(this,this.dataset.productId)">${favorites.includes(p.id)?'♥':'♡'}</button></div><div class="body"><div class="meta">${escapeHTML(p.dept)}</div><h3><a class="product-name" href="#/product/${encodeURIComponent(p.id)}">${name}</a></h3><div class="stock ${available<=3?'low':''}">${available===0?'Agotado':available<=3?'Pocas unidades · '+available:'Disponible'}</div><div class="row"><b>${displayedCatalogPrice(p)}</b><button class="small" data-product-id="${id}" ${available===0?'disabled aria-disabled="true"':''} onclick="add(this.dataset.productId)">Elegir opciones <span aria-hidden="true">↗</span></button></div></div></article>`;
  }).join('')+'</div>';
 }
 function serviceIcon(kind){const paths={box:'<path d="m12 3 9 5v8l-9 5-9-5V8l9-5Z M3 8l9 5 9-5 M12 13v8 M7.5 5.5l9 5V15"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',wallet:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 9h18 M16 13h5v4h-5z M6 5V3h12v2"/>'};return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">'+paths[kind]+'</svg>'}
@@ -248,7 +268,7 @@ function refreshVariantSelection(){
  qty.innerHTML=remaining?Array.from({length:Math.min(5,remaining)},(_,i)=>'<option value="'+(i+1)+'">'+(i+1)+'</option>').join(''):'<option value="">—</option>';
  qty.disabled=!remaining;
  button.disabled=!remaining;
- if(price)price.textContent=money(v?v.price:p?.price||0,v?.currency||p?.currency||'HNL');
+ if(price)price.textContent=v?money(v.price,v.currency||p?.currency):displayedCatalogPrice(p);
  if(availability)availability.textContent=!v?'Elige talla y color':remaining?'Disponible · '+remaining+' unidades para agregar': 'Esta variante está agotada o ya alcanzaste el máximo en tu carrito';
 }
 function productView(id){
@@ -259,7 +279,7 @@ function productView(id){
  return `<section class="panel"><button class="small" onclick="go('catalog')">← Volver al catálogo</button>
  <div class="photo" style="max-width:440px;margin:20px 0;border-radius:22px">${src?`<img src="${src}" alt="${escapeHTML(p.name)}">`:'<img src="/assets/monogram.svg" alt="Fotografía no disponible">'}</div>
  <div class="meta">${escapeHTML(p.dept)}</div><h2>${escapeHTML(p.name)}</h2>
- <p class="price"><b id="variantPrice">${money(p.price,p.currency)}</b></p>
+ <p class="price"><b id="variantPrice">${displayedCatalogPrice(p)}</b></p>
  <p class="stock ${available<=3?'low':''}">${available===0?'Agotado':available<=3?'Pocas unidades · '+available:'Disponible · '+available+' unidades'}</p>
  <div class="delivery"><label for="variant"><b>Elige talla y color</b></label>
  <select id="variant" class="qty" data-product-id="${escapeHTML(p.id)}" onchange="refreshVariantSelection()" ${!variants.length?'disabled':''}>
@@ -419,6 +439,6 @@ function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttri
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}
-async function syncCatalog(){catalogState='loading';render();try{const r=await fetch('/api/v1/products?status=active');if(!r.ok)throw new Error('catalog_'+r.status);const j=await r.json(),d=Array.isArray(j.data)?j.data:[],list=d.map(x=>({id:'c'+x.id,name:x.name,dept:x.category||'Otros',price:Number(x.price)||0,currency:x.currency||'HNL',stock:Math.max(0,Number(x.stock)||0),image:Array.isArray(x.images)&&x.images[0]?x.images[0].url||'':"",images:Array.isArray(x.images)?x.images:[],variants:Array.isArray(x.variants)?x.variants.map(v=>({id:v.id,sku:v.sku||'',barcode:v.barcode||'',size:v.size||'',color:v.color||'',price:Number(v.price)||0,currency:v.currency||x.currency||'HNL',available:Math.max(0,Number(v.available)||0)})):[],icon:'🛍️'}));catalogState='ready';products.splice(0,products.length,...list);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);list.forEach(p=>authoritativeStock[p.id]=p.stock);const ids=new Set(list.map(p=>p.id));save(cart().filter(x=>ids.has(x.id)));render()}catch{catalogState='error';products.splice(0,products.length);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);render();announce('Catálogo temporalmente no disponible')}}
+async function syncCatalog(){catalogState='loading';render();try{const r=await fetch('/api/v1/products?status=active');if(!r.ok)throw new Error('catalog_'+r.status);const j=await r.json(),d=Array.isArray(j.data)?j.data:[],list=d.map(x=>({id:'c'+x.id,name:x.name,dept:x.category||'Otros',price:catalogPrice(x),currency:x.currency||'HNL',stock:Math.max(0,Number(x.stock)||0),image:Array.isArray(x.images)&&x.images[0]?x.images[0].url||'':"",images:Array.isArray(x.images)?x.images:[],variants:Array.isArray(x.variants)?x.variants.map(v=>({id:v.id,sku:v.sku||'',barcode:v.barcode||'',size:v.size||'',color:v.color||'',price:Number(v.price)||0,currency:v.currency||x.currency||'HNL',available:Math.max(0,Number(v.available)||0)})):[],icon:'🛍️'}));catalogState='ready';products.splice(0,products.length,...list);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);list.forEach(p=>authoritativeStock[p.id]=p.stock);const ids=new Set(list.map(p=>p.id));save(cart().filter(x=>ids.has(x.id)));render()}catch{catalogState='error';products.splice(0,products.length);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);render();announce('Catálogo temporalmente no disponible')}}
 brand.onclick=()=>{brand.classList.remove('spin');void brand.offsetWidth;brand.classList.add('spin')};brand.ontransitionend=()=>brand.classList.remove('spin');addEventListener('hashchange',render);render();syncCatalog();
 </script><script src="/assets/brand-journey.js?v=1" defer></script><script type="module" src="/crown3d.js"></script><footer class="footer-main"><div><h3>MR עדולם</h3><p>Compra productos seleccionados en Honduras.</p></div><div><h4>Comprar</h4><a href="#/catalog">Catálogo</a><a href="#/cart">Carrito</a><a href="#/orders">Mis pedidos</a></div><div><h4>Ayuda</h4><a href="#/account">Mi cuenta</a><a href="#/connect">Contacto</a><a href="#/brand">Sobre MR עדולם</a></div><div><h4>Tienda</h4><p>Precios en HNL.<br>Disponibilidad actualizada.</p></div></footer></body></html>
