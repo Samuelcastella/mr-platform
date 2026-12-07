@@ -1,3 +1,4 @@
+import { catalogPhotoForm, photoBase64, photoPicker, photoScript } from "./catalog-photo-form";
 import { integrationBaseline } from "./integration-matrix";
 import { renderWorkspaceFlowMap } from "./workspace-flow-map";
 import { loadOperationalSnapshots, renderOperationalOverview } from "./operational-overview";
@@ -2317,13 +2318,15 @@ async function catalogPage(url:URL,session:Session){
 
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const n=url.searchParams.get("n")||"";
-  const messages:any={created:"Producto creado.",updated:"Estado actualizado.",variant:"Variante agregada.",stock:"Stock actualizado.",image:"Imagen agregada.",error:"No se pudo completar la acción."};
+  const messages:any={created:"Producto creado.",updated:"Estado actualizado.",variant:"Variante agregada.",stock:"Stock actualizado.",image:"Imagen agregada.",photo:"No se pudo guardar la foto. Usa JPG, PNG o WebP de hasta 4 MB.",error:"No se pudo completar la acción."};
   const notice=messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 
   const cards=rows.length?rows.map((p:any)=>{
     const variants=Array.isArray(p.variants)?p.variants:[];
     const images=Array.isArray(p.images)?p.images:[];
-    const primaryImage=images[0]?.url||"";
+    const storedImage=images[0]?.url||"";
+    const primaryImage=storedImage.startsWith("/api/v1/catalog-photos/")
+      ? storedImage.replace("/api/v1/catalog-photos/","/catalog/photo/") : storedImage;
     const vars=variants.length?variants.map((v:any)=>`
       <div class="item" style="margin-top:10px">
         <div class="item-head"><div><b>${esc(v.sku)}</b><div class="meta">${esc(v.size||"Sin talla")} · ${esc(v.color||"Sin color")} · L ${Number(v.price||0).toFixed(2)} · Stock ${Number(v.available||0)}</div></div>
@@ -2361,9 +2364,10 @@ async function catalogPage(url:URL,session:Session){
         </form>
       </details>
       <details style="margin-top:12px"><summary>Agregar imagen</summary>
-        <form method="post" action="/catalog/products/${Number(p.id)}/images" class="toolbar" style="margin-top:10px">
+        <form method="post" action="/catalog/products/${Number(p.id)}/images" enctype="multipart/form-data" class="toolbar" style="margin-top:10px">
           <input type="hidden" name="csrf" value="${esc(session.csrf)}">
-          <label>URL HTTPS de imagen<input name="url" type="url" required maxlength="1000" placeholder="https://..."></label>
+          ${photoPicker}
+          <label>URL HTTPS de imagen (opcional)<input name="url" type="url" maxlength="1000" placeholder="https://..."></label>
           <label>Texto alternativo<input name="altText" maxlength="240" value="${esc(p.name)}"></label>
           <button>Agregar imagen</button>
         </form>
@@ -2388,7 +2392,7 @@ async function catalogPage(url:URL,session:Session){
     ${notice}
     <section class="panel" style="margin-bottom:18px">
       <h3>Nuevo producto</h3>
-      <form method="post" action="/catalog/products" class="actions">
+      <form method="post" action="/catalog/products" enctype="multipart/form-data" class="actions">
         <input type="hidden" name="csrf" value="${esc(session.csrf)}">
         <label>Nombre<input name="name" required maxlength="180"></label>
         <label>Categoría<input name="category" maxlength="120"></label>
@@ -2402,11 +2406,13 @@ async function catalogPage(url:URL,session:Session){
         <label>Color<input name="color"></label>
         <label>Costo HNL<input name="cost" type="number" min="0" step="0.01"></label>
         <label>Stock inicial<input name="stock" type="number" min="0" step="1" value="0" required></label>
-        <label>Imagen principal (URL HTTPS)<input name="imageUrl" type="url" maxlength="1000" placeholder="https://..."></label>
+        ${photoPicker}
+        <label>Imagen principal (URL HTTPS opcional)<input name="imageUrl" type="url" maxlength="1000" placeholder="https://..."></label>
         <button>Crear producto</button>
       </form>
     </section>
     ${cards}
+    <script defer src="/catalog/photo-picker.js"></script>
   `,session);
 }
 
@@ -3414,17 +3420,45 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       return redirect("/inventory-adjustments?locationId="+locationId+"&n="+catalogResult(result,"evidence"));
     }
 
+    if(url.pathname==="/catalog/photo-picker.js"&&req.method==="GET"){
+      return new Response(photoScript,{headers:securityHeaders({
+        "content-type":"text/javascript; charset=utf-8","cache-control":"no-store"
+      })});
+    }
+
+    const catalogPhoto=url.pathname.match(/^\/catalog\/photo\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/);
+    if(catalogPhoto&&req.method==="GET"){
+      try{
+        const response=await fetch(API_BASE+"/v1/internal/catalog/photos/"+catalogPhoto[1],{
+          headers:{cookie:session.cookieHeader},redirect:"manual",signal:AbortSignal.timeout(5000)
+        });
+        const mime=response.headers.get("content-type")||"";
+        if(!response.ok||!["image/jpeg","image/png","image/webp"].includes(mime)){
+          return new Response(null,{status:response.status===403?403:404});
+        }
+        return new Response(response.body,{headers:securityHeaders({
+          "content-type":mime,"cache-control":"no-store"
+        })});
+      }catch{return new Response(null,{status:502});}
+    }
+
     if(url.pathname==="/catalog"&&req.method==="GET"){
-      return html(await catalogPage(url,session));
+      return html(await catalogPage(url,session),200,{
+        "content-security-policy":securityHeaders()["content-security-policy"].replace("img-src 'self' data: https:","img-src 'self' data: blob: https:")
+      });
     }
 
     if(url.pathname==="/catalog/products"&&req.method==="POST"){
-      const fd=await req.formData();
+      const fd=await catalogPhotoForm(req);
+      if(!fd)return redirect("/catalog?n=photo");
       if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const photo=await photoBase64(fd);
+      if(photo===false)return redirect("/catalog?n=photo");
       const cost=String(fd.get("cost")||"").trim();
       const result=await api("/v1/internal/catalog/products",{
         method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
         body:{
+          photo,
           name:String(fd.get("name")||"").trim(),
           category:String(fd.get("category")||"").trim(),
           brand:String(fd.get("brand")||"").trim(),
@@ -3443,7 +3477,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
           }]
         }
       });
-      return redirect("/catalog?n="+catalogResult(result,"created"));
+      return redirect("/catalog?n="+(result.body?.error==="invalid_photo"?"photo":catalogResult(result,"created")));
     }
 
     const cps=url.pathname.match(/^\/catalog\/products\/(\d+)\/status$/);
@@ -3473,16 +3507,20 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
 
     const cpi=url.pathname.match(/^\/catalog\/products\/(\d+)\/images$/);
     if(cpi&&req.method==="POST"){
-      const fd=await req.formData();
+      const fd=await catalogPhotoForm(req);
+      if(!fd)return redirect("/catalog?n=photo");
       if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const photo=await photoBase64(fd);
+      if(photo===false)return redirect("/catalog?n=photo");
       const result=await api("/v1/internal/catalog/products/"+Number(cpi[1])+"/images",{
         method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
         body:{
+          photo,
           url:String(fd.get("url")||"").trim(),
           altText:String(fd.get("altText")||"").trim()||null
         }
       });
-      return redirect("/catalog?n="+catalogResult(result,"image"));
+      return redirect("/catalog?n="+(result.body?.error==="invalid_photo"?"photo":catalogResult(result,"image")));
     }
 
     const cpv=url.pathname.match(/^\/catalog\/products\/(\d+)\/variants$/);

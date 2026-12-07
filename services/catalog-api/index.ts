@@ -1,3 +1,4 @@
+import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
 import { handleCredit } from "./credit-routes";
 import { handleHeavyOrderQuote } from "./heavy-order-quote-routes";
 import { handleCredit as handleInternalCredit } from "./credit-internal-routes";
@@ -195,6 +196,7 @@ await ensureLandedCostSchema(db);
 await ensureQualityControlSchema(db);
 await ensureInternalOpsSchema(db);
 await ensureVendorPortalSchema(db);
+await ensureCatalogPhotos(db);
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, {
@@ -294,8 +296,12 @@ Bun.serve({
     const vendorResponse = await handleVendorPortal(req, url, db);
     if (vendorResponse) return vendorResponse;
 
+    const publicPhoto = url.pathname.match(photoResource);
+    if (publicPhoto && req.method === "GET") return serveCatalogPhoto(db, publicPhoto[1], true);
+
     if (url.pathname === "/v1/products" && req.method === "GET") {
-      const status = url.searchParams.get("status");
+      const requestedStatus = url.searchParams.get("status");
+      if (requestedStatus && requestedStatus !== "active") return json({data:[]});
       const rows = await db`
         SELECT
           p.id, p.name, p.slug, p.category, p.brand, p.status,
@@ -348,7 +354,7 @@ Bun.serve({
           WHERE pv.active
           GROUP BY pv.id
         ) v ON v.product_id = p.id
-        WHERE (${status}::text IS NULL OR p.status = ${status}::text)
+        WHERE p.status = 'active'
         GROUP BY p.id
         ORDER BY p.id DESC
         LIMIT 100`;

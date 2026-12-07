@@ -1,3 +1,4 @@
+import { insertCatalogImage, parseCatalogPhoto, photoKeyPattern, readCatalogJson, serveCatalogPhoto } from "./catalog-photos";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
 import { validCommercialModel, validProductCondition } from "./product-classification";
 
@@ -61,6 +62,13 @@ export async function handleInternalCatalog(
 ) {
   if (!url.pathname.startsWith("/v1/internal/catalog")) return null;
 
+  const photoMatch = url.pathname.match(new RegExp("^/v1/internal/catalog/photos/(" + photoKeyPattern + ")$"));
+  if (photoMatch && req.method === "GET") {
+    const auth = await authorizeInternal(req, db, "catalog.read");
+    if (!auth.ok) return auth.response;
+    return serveCatalogPhoto(db, photoMatch[1], false);
+  }
+
   if (url.pathname === "/v1/internal/catalog" && req.method === "GET") {
     const auth = await authorizeInternal(req, db, "catalog.read");
     if (!auth.ok) return auth.response;
@@ -114,7 +122,7 @@ export async function handleInternalCatalog(
     const auth = await authorizeInternal(req, db, "catalog.write", { mutation: true });
     if (!auth.ok) return auth.response;
 
-    const body: any = await readBody(req);
+    const body: any = await readCatalogJson(req);
     if (!body) return json({ error: "invalid_json" }, 400);
 
     const name = clean(body.name, 180);
@@ -123,6 +131,8 @@ export async function handleInternalCatalog(
     const category = clean(body.category, 120) || null;
     const brand = clean(body.brand, 120) || null;
     const imageUrl = clean(body.imageUrl, 1000) || null;
+    const photo = parseCatalogPhoto(body.photo);
+    if (photo === false) return json({error:"invalid_photo"},400);
     const status = clean(body.status, 24) || "draft";
     const commercialModel = validCommercialModel(body.commercialModel);
     const defaultCondition = validProductCondition(body.defaultCondition);
@@ -230,10 +240,8 @@ export async function handleInternalCatalog(
         created.push({ ...variant, stock: v.stock });
       }
 
-      if (imageUrl) {
-        await tx`
-          INSERT INTO product_images(product_id,url,alt_text,sort_order,active)
-          VALUES(${product.id},${imageUrl},${name},0,TRUE)`;
+      if (imageUrl || photo) {
+        await insertCatalogImage(tx,{productId:Number(product.id),url:imageUrl,alt:name,sort:0,photo});
       }
 
       await writeAuditEvent(tx, {
@@ -361,13 +369,15 @@ export async function handleInternalCatalog(
     const auth = await authorizeInternal(req, db, "catalog.write", { mutation: true });
     if (!auth.ok) return auth.response;
 
-    const body: any = await readBody(req);
+    const body: any = await readCatalogJson(req);
     if (!body) return json({ error: "invalid_json" }, 400);
 
     const productId = Number(imageMatch[1]);
     const urlValue = clean(body.url, 1000);
     const altText = clean(body.altText, 240) || null;
-    if (!urlValue || !validImageUrl(urlValue)) {
+    const photo = parseCatalogPhoto(body.photo);
+    if (photo === false) return json({error:"invalid_photo"},400);
+    if ((!urlValue && !photo) || !validImageUrl(urlValue)) {
       return json({ error: "invalid_image_url" }, 400);
     }
     const product = await db`SELECT id,name FROM products WHERE id=${productId} LIMIT 1`;
@@ -377,13 +387,10 @@ export async function handleInternalCatalog(
       SELECT COALESCE(MAX(sort_order),-1)::int + 1 AS next
       FROM product_images
       WHERE product_id=${productId}`;
-    const rows = await db`
-      INSERT INTO product_images(product_id,url,alt_text,sort_order,active)
-      VALUES(
-        ${productId},${urlValue},${altText || product[0].name},
-        ${Number(sortRows[0]?.next || 0)},TRUE
-      )
-      RETURNING id,product_id,url,alt_text,sort_order,active,created_at`;
+    const image = await db.begin((tx:any)=>insertCatalogImage(tx,{
+      productId,url:urlValue || null,alt:altText || product[0].name,
+      sort:Number(sortRows[0]?.next || 0),photo
+    }));
 
     await writeAuditEvent(db, {
       ...auditActor(auth.actor),
@@ -391,10 +398,10 @@ export async function handleInternalCatalog(
       resourceType: "Product",
       resourceId: productId,
       outcome: "SUCCESS",
-      metadata: { imageId: Number(rows[0].id) }
+      metadata: { imageId: Number(image.id) }
     });
 
-    return json({ image: rows[0] }, 201);
+    return json({ image }, 201);
   }
 
   const variantMatch = url.pathname.match(
