@@ -179,6 +179,14 @@ header a:focus-visible,header button:focus-visible{outline:3px solid var(--gold2
 .product-thumb[aria-pressed="true"]{border:2px solid #111}
 .product-thumb img{width:100%;height:100%;display:block;object-fit:cover;border-radius:4px}
 @media(max-width:700px){.product-detail-grid{grid-template-columns:minmax(0,1fr);gap:16px}.product-gallery .product-hero-photo{max-height:420px;aspect-ratio:4/3}.catalog-refine .catalog-field{flex:1 1 112px}}
+/* Customer tracking, independent physical and payment states. */
+.tracking-head{gap:16px}.tracking-head #refreshOrdersButton{color:#181818;background:#fff;border:1px solid #181818;padding:8px 12px;flex-shrink:0}.tracking-head #refreshOrdersButton:disabled{opacity:.65;cursor:wait}.order-card{margin-bottom:16px}.order-card h3{margin:4px 0;text-wrap:balance;overflow-wrap:anywhere}
+.pickup-steps{list-style:none;padding:0;display:grid;gap:8px;margin:16px 0}
+.pickup-steps li{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;border:1px solid #ddd;font-size:14px;line-height:20px}
+.pickup-steps li[aria-current="step"]{border-color:#181818;background:#181818;color:white;font-weight:600}
+.pickup-steps li span{display:grid;place-items:center;width:24px;height:24px;border:1px solid currentColor;border-radius:100%;flex:none}
+@media(max-width:699px){.tracking-head{align-items:flex-start;flex-direction:column}.tracking-head #refreshOrdersButton{align-self:flex-start}}
+@media(min-width:700px){.pickup-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style><link rel="stylesheet" href="/assets/storefront-design.css?v=2"></head><body><a class="skip" href="#app" onclick="event.preventDefault();document.getElementById('app').focus()">Saltar al contenido principal</a><div class="utility"><span class="u-left"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg> Envíos a Honduras <i aria-hidden="true">⌄</i></span><span class="u-mid"><b>Nuevos productos</b><b>Compra sencilla</b><b>Atención personalizada</b></span><span class="u-right">Honduras (HNL) <i aria-hidden="true">⌄</i> <em>ES <i aria-hidden="true">⌄</i></em></span></div><header><div class="top"><a class="brand brand-signature" id="brand" href="#/" aria-label="MR עדולם, inicio"><img class="crown" src="/assets/logo-gold.png" alt="" width="92" height="167"></a><form class="search" role="search" aria-label="Buscar productos" onsubmit="searchProducts(event)"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><input id="searchInput" type="search" autocomplete="off" placeholder="Buscar productos, marcas y más…" aria-label="Buscar en el catálogo"></form><div class="actions"><button class="act" onclick="announce('Favoritos guardados: '+favs().length)" aria-label="Favoritos"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 20s-7-4.4-9-9.2C1.7 7.6 3.8 4.5 7 4.5c2 0 3.4 1 5 3 1.6-2 3-3 5-3 3.2 0 5.3 3.1 4 6.3-2 4.8-9 9.2-9 9.2Z"/></svg><span>Favoritos</span></button><button class="act" onclick="go('account')" aria-label="Abrir cuenta"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.2 4-6 8-6s7 1.8 8 6"/></svg><span>Mi cuenta</span></button><button class="act cartbtn" onclick="go('cart')" aria-label="Abrir carrito"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H6.5"/><circle cx="9" cy="19.5" r="1.4"/><circle cx="17" cy="19.5" r="1.4"/></svg><b id="count" aria-live="polite">0</b><span>Carrito</span></button></div></div><nav aria-label="Navegación principal"><a href="#/">Inicio</a><a href="#/catalog">Catálogo</a><a href="#/brand">El mundo MR עדולם</a><a href="#/orders">Mis pedidos</a><a href="#/connect">Contacto</a></nav></header><main id="app" tabindex="-1"><noscript>Activa JavaScript para ver la tienda de MR עדולם.</noscript></main><nav class="mobile-nav" aria-label="Navegación móvil"><a href="#/"><b>⌂</b><span>Inicio</span></a><a href="#/catalog"><b>⌕</b><span>Catálogo</span></a><a href="#/brand"><b aria-hidden="true">✦</b><span>Marca</span></a><a href="#/account"><b>♙</b><span>Cuenta</span></a><a href="#/cart"><b>▣</b><span>Carrito</span></a></nav><div id="status" class="status" role="status" aria-live="polite" hidden></div><script>
 const products=[];
 let catalogSize="",catalogCondition="",catalogAvailable=false;
@@ -453,7 +461,40 @@ function reviewView(){
  ${lines}<div class="checkout"><div><div class="meta">Estimado visual de productos</div><h2>${money(estimate)}</h2><p>La orden, envío y pago se fijan en el servidor.</p></div>
  <button class="primary" style="background:#111;color:#fff" onclick="confirmOrder()">Crear orden, entrega y checkout</button></div></section>`;
 }
-function successView(){let o,co,ff;try{o=JSON.parse(sessionStorage.mrLastOrder||'null');co=JSON.parse(sessionStorage.mrLastCheckout||'null');ff=JSON.parse(sessionStorage.mrLastFulfillment||'null')}catch{};if(!o)return '<div class="panel empty"><h2>Pedido confirmado</h2><button class="small" onclick="go(\'orders\')">Ver pedidos</button></div>';return '<section class="panel empty"><div class="eyebrow">Confirmación</div><h2>¡Pedido recibido!</h2><p>Tu número de pedido es <b>'+(o.orderNumber||o.id)+'</b>.</p><p>Orden: <span class="badge">'+(co?.orderStatus||o.status)+'</span></p>'+(co?'<p>Pago: <b>'+paymentLabel(co.paymentMethod)+'</b> · <span class="badge">'+(co.payment?.status||'PENDING')+'</span></p>':'')+(ff?'<p>Entrega: <b>'+ff.type+'</b> · <span class="badge">'+ff.status+'</span></p><p>'+(ff.destination?.department?ff.destination.department+' · ':'')+(ff.quote?.etaMaxDays!=null?'estimado '+ff.quote.etaMinDays+(ff.quote.etaMaxDays!==ff.quote.etaMinDays?'–'+ff.quote.etaMaxDays:'')+' días':'seguimiento disponible')+'</p>':'')+'<p>Orden, pago y entrega mantienen estados independientes.</p><div class="product-actions" style="justify-content:center"><button class="primary" style="background:#111;color:#fff" onclick="go(\'orders\')">Seguir pedido</button><button class="small" onclick="go(\'catalog\')">Seguir comprando</button></div></section>'}
+const ORDER_LABELS={PENDING_CONFIRMATION:'Por confirmar',CONFIRMED:'Recibido',PROCESSING:'En preparación',READY:'Preparado',SHIPPED:'Enviado',DELIVERED:'Entregado',COMPLETED:'Finalizado',CANCELLED:'Cancelado'};
+const PAYMENT_LABELS={PENDING:'Pendiente',PAID:'Recibido',FAILED:'No confirmado',CANCELLED:'Cancelado',REFUNDED:'Reembolsado',PARTIALLY_REFUNDED:'Reembolso parcial'};
+const DELIVERY_LABELS={PENDING:'Pedido recibido',PREPARING:'En preparación',READY:'Preparado',DISPATCHED:'Despachado',OUT_FOR_DELIVERY:'En camino',DELIVERED:'Entregado',FAILED:'Entrega no realizada',RETURNING:'En devolución',RETURNED:'Devuelto',CANCELLED:'Cancelado'};
+const PICKUP_STEPS=['PENDING','PREPARING','READY','DELIVERED'];
+const PICKUP_LABELS=['Pedido recibido','En preparación','Listo para retirar','Retirado'];
+function knownLabel(map,value){return Object.hasOwn(map,value)?map[value]:'Por consultar'}
+function fulfillmentLabel(o){
+ if(o.status==='CANCELLED')return 'Cancelado';
+ const step=PICKUP_STEPS.indexOf(o.fulfillmentStatus);
+ if(o.fulfillmentType==='STORE_PICKUP'&&step>=0)return PICKUP_LABELS[step];
+ return knownLabel(DELIVERY_LABELS,o.fulfillmentStatus);
+}
+function pickupProgress(o,verified){
+ if(o.fulfillmentType!=='STORE_PICKUP')return '';
+ const step=PICKUP_STEPS.indexOf(o.fulfillmentStatus);
+ const cancelled=o.status==='CANCELLED'||o.fulfillmentStatus==='CANCELLED';
+ if(cancelled)return '<p>Este pedido está cancelado. No vayas a retirarlo.</p>';
+ const compatible=['CONFIRMED','PROCESSING','READY','COMPLETED'][step]===o.status;
+ const safe=verified&&step>=0&&compatible;
+ const info=!safe?'Consulta el estado actual antes de ir a la tienda.':[
+  'Tu pedido está recibido. Espera a que esté listo antes de salir.',
+  'Estamos preparando tu pedido. Todavía no está listo para retirar.',
+  'Tu pedido está preparado. Confirma con la tienda la ubicación y el horario antes de salir.',
+  'El retiro está registrado. El estado del pago se muestra por separado.'
+ ][step];
+ return '<ol class="pickup-steps" aria-label="Progreso del retiro">'+PICKUP_LABELS.map((label,i)=>'<li'+(safe&&i===step?' aria-current="step"':'')+'><span aria-hidden="true">'+(safe&&i<step?'✓':i+1)+'</span>'+label+'</li>').join('')+'</ol><p>'+info+'</p>';
+}
+function paymentSummary(o){return '<div class="row"><span><b>Pago:</b> '+escapeHTML(o.paymentMethod?paymentLabel(o.paymentMethod):'Por consultar')+' · '+knownLabel(PAYMENT_LABELS,o.paymentStatus)+'</span><b>'+((Number.isSafeInteger(o.grandTotalMinor)&&o.grandTotalMinor>=0)?escapeHTML(money(o.grandTotalMinor/100,o.currency||'HNL')):'—')+'</b></div>'}
+function successView(){
+ let raw;try{raw=JSON.parse(sessionStorage.mrLastOrder||'null')}catch{}
+ const o=raw&&orderRefs().find(ref=>String(ref.id)===String(raw.id));
+ if(!o)return '<div class="panel empty"><h2>Consulta tus pedidos</h2><button class="small" onclick="go(\'orders\')">Ver pedidos</button></div>';
+ return '<section class="panel"><div class="eyebrow">Confirmación</div><h2>Pedido recibido</h2><p>Tu referencia es <b>'+escapeHTML(o.orderNumber||o.id)+'</b>.</p><p>Orden: '+knownLabel(ORDER_LABELS,o.status)+'</p>'+paymentSummary(o)+'<p><b>Entrega:</b> '+fulfillmentLabel(o)+'</p>'+pickupProgress(o,false)+'<p>El pago, la preparación y la entrega se confirman por separado.</p><div class="product-actions"><button class="primary" onclick="go(\'orders\')">Seguir pedido</button><button class="small" onclick="go(\'catalog\')">Seguir comprando</button></div></section>';
+}
 function orderRefs(){try{const r=JSON.parse(localStorage.mrOrderRefs||'[]');return Array.isArray(r)?r:[]}catch{return[]}}
 function saveOrderRefs(r){localStorage.mrOrderRefs=JSON.stringify(r.slice(0,50))}
 const checkoutAttemptKey='mrCheckoutAttemptV1';
@@ -542,8 +583,62 @@ async function confirmOrder(){
   }
  }finally{checkoutBusy=false}
 }
-function ordersView(){let refs=orderRefs();setTimeout(()=>refreshOrders(),0);if(!refs.length)return '<div class="panel empty"><h2>Aún no tienes pedidos</h2><p>Cuando confirmes una compra aparecerá aquí.</p><button class="small" onclick="go(\'catalog\')">Explorar catálogo</button></div>';return '<section><div class="head"><div><div class="eyebrow">Pedidos</div><h2>Seguimiento de compras</h2><p>Consulta aquí el estado de tu pedido, pago y entrega.</p></div><button class="small" onclick="refreshOrders(true)">Actualizar</button></div>'+refs.map(o=>'<article class="panel" style="margin-bottom:14px"><div class="row"><div><div class="meta">Pedido</div><h3 style="margin:4px 0">'+(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+(o.status||'Consultando…')+'</span></div><p>'+(o.createdAt?new Date(o.createdAt).toLocaleDateString('es-HN',{year:'numeric',month:'short',day:'numeric'}):'')+'</p><div class="row"><span>'+(o.paymentMethod?paymentLabel(o.paymentMethod)+' · Pago '+(o.paymentStatus||'PENDING'):'Pago por consultar')+'</span><b>'+(o.grandTotalMinor!=null?money(Number(o.grandTotalMinor)/100,o.currency||'HNL'):'—')+'</b></div><p><b>Entrega:</b> '+(o.fulfillmentStatus||'Por consultar')+(o.department?' · '+o.department:'')+'</p></article>').join('')+'</section>'}
-async function refreshOrders(verbose=false){let refs=orderRefs();if(!refs.length)return;let changed=false;await Promise.all(refs.map(async x=>{try{let r=await fetch('/api/v1/orders/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token));if(r.ok){let j=await r.json();if(j.order){x.status=j.order.status;x.orderNumber=j.order.orderNumber;x.createdAt=j.order.createdAt;changed=true}}if(x.checkoutId&&x.checkoutToken){let cr=await fetch('/api/v1/checkouts/'+encodeURIComponent(x.checkoutId)+'?token='+encodeURIComponent(x.checkoutToken));if(cr.ok){let cj=await cr.json(),co=cj.checkout;if(co){x.grandTotalMinor=co.amountMinor;x.currency=co.currency;x.paymentMethod=co.paymentMethod;x.paymentStatus=co.payment?.status||x.paymentStatus;changed=true}}}if(x.fulfillmentId&&x.fulfillmentToken){let fr=await fetch('/api/v1/fulfillments/'+encodeURIComponent(x.fulfillmentId)+'?token='+encodeURIComponent(x.fulfillmentToken));if(fr.ok){let fj=await fr.json(),ff=fj.fulfillment;if(ff){x.fulfillmentStatus=ff.status;x.fulfillmentType=ff.type;x.department=ff.destination?.department||x.department;changed=true}}}}catch{}}));if(changed){saveOrderRefs(refs);if((location.hash||'').includes('/orders'))render()}if(verbose)announce(changed?'Pedidos actualizados':'No se pudieron actualizar los pedidos')}
+let orderRefreshBusy=false;
+let orderVerification=new Map();
+function ordersView(){
+ const refs=orderRefs();
+ if(!refs.length)return '<div class="panel empty"><h2>Aún no tienes pedidos</h2><p>Cuando confirmes una compra aparecerá aquí.</p><button class="small" onclick="go(\'catalog\')">Explorar catálogo</button></div>';
+ return '<section><div class="head tracking-head"><div><div class="eyebrow">Pedidos</div><h2>Seguimiento de compras</h2><p>Consulta el pedido, pago y entrega de las compras guardadas en este navegador.</p></div><button class="small" id="refreshOrdersButton" onclick="refreshOrders(true)"'+(orderRefreshBusy?' disabled':'')+'>'+(orderRefreshBusy?'Actualizando…':'Actualizar')+'</button></div>'+refs.map(o=>{
+ const v=orderVerification.get(String(o.id));
+ const exact=!!v?.order&&!!v?.delivery&&v.consistent;
+ const note=orderRefreshBusy?'Consultando el estado actual…':!v?'Estado guardado. Actualiza para comprobarlo.':v.order&&v.delivery&&v.payment&&v.consistent?'Verificado: '+new Date(v.at).toLocaleString('es-HN'):'No pudimos verificar toda la información. Los datos guardados pueden estar desactualizados.';
+ return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<a href="#/connect">Pedir ayuda con el pedido</a></article>';
+ }).join('')+'</section>';
+}
+async function readTrackingResource(path,id,token,key){
+ if(!id||!token)return null;
+ try{
+  const r=await fetch('/api/v1/'+path+'/'+encodeURIComponent(id)+'?token='+encodeURIComponent(token),{cache:'no-store'});
+  if(!r.ok)return null;
+  const j=await r.json(),data=j[key];
+  return data&&String(data.id)===String(id)?data:null;
+ }catch{return null}
+}
+async function refreshOrders(verbose=false){
+ if(orderRefreshBusy)return;
+ const refs=orderRefs();if(!refs.length)return;
+ orderRefreshBusy=true;
+ const btn=document.getElementById('refreshOrdersButton');if(btn){btn.disabled=true;btn.textContent='Actualizando…'}
+ try{
+  const results=await Promise.all(refs.map(async x=>{
+   const [o,co,ff]=await Promise.all([
+    readTrackingResource('orders',x.id,x.token,'order'),
+    readTrackingResource('checkouts',x.checkoutId,x.checkoutToken,'checkout'),
+    readTrackingResource('fulfillments',x.fulfillmentId,x.fulfillmentToken,'fulfillment')
+   ]);
+   const paymentOK=!!co&&String(co.orderId)===String(x.id)&&Object.hasOwn(PAYMENT_LABELS,co.payment?.status);
+   const deliveryOK=!!ff&&String(ff.orderId)===String(x.id)&&Object.hasOwn(DELIVERY_LABELS,ff.status);
+   const orderOK=!!o&&Object.hasOwn(ORDER_LABELS,o.status);
+   const consistent=orderOK&&deliveryOK&&ff.orderStatus===o.status;
+   const patch={};
+   if(orderOK)Object.assign(patch,{status:o.status,orderNumber:o.orderNumber,createdAt:o.createdAt});
+   if(paymentOK)Object.assign(patch,{grandTotalMinor:co.amountMinor,currency:co.currency,paymentMethod:co.paymentMethod,paymentStatus:co.payment.status});
+   if(deliveryOK)Object.assign(patch,{fulfillmentStatus:ff.status,fulfillmentType:ff.type,department:ff.destination?.department||null});
+   const verification={order:orderOK,payment:paymentOK,delivery:deliveryOK,consistent,at:Date.now()};
+   return {id:x.id,token:x.token,patch,verification};
+  }));
+  const updates=new Map(results.map(x=>[String(x.id),x]));
+  saveOrderRefs(orderRefs().map(x=>{
+   const u=updates.get(String(x.id));
+   if(!u||u.token!==x.token)return x;
+   orderVerification.set(String(x.id),u.verification);return {...x,...u.patch};
+  }));
+  if(verbose)announce(results.every(x=>x.verification.order&&x.verification.payment&&x.verification.delivery&&x.verification.consistent)?'Pedidos actualizados':'Información incompleta. Intenta actualizar de nuevo.');
+ }finally{
+  orderRefreshBusy=false;
+  if(location.hash==='#/orders')render();
+ }
+}
 function toggleOrder(i,b){}
 function stockData(){return authoritativeStock}function adjustStock(id,d){announce('El inventario se administra desde el panel interno')}
 function applyInventoryFilters(){let v=document.querySelector('#inventoryStatus')?.value||'Todos',q=(document.querySelector('#inventorySearch')?.value||'').trim().toLowerCase(),shown=0;document.querySelectorAll('[data-stock-state]').forEach(e=>{let show=(v==='Todos'||e.dataset.stockState===v)&&(!q||e.textContent.toLowerCase().includes(q));e.hidden=!show;if(show)shown++});let n=document.querySelector('#inventoryResults');if(n)n.textContent=shown+' productos visibles'}function inventoryFilter(){applyInventoryFilters()}function inventorySearch(){applyInventoryFilters()}
@@ -594,7 +689,7 @@ function requestsView(){let list=requestsStore();if(!list.length)return '<sectio
 async function refreshRequests(){let list=requestsStore();if(!list.length)return;announce('Actualizando solicitudes');await Promise.all(list.map(async x=>{try{let r=await fetch('/api/v1/inquiries/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token));if(!r.ok)return;let j=await r.json();if(j.inquiry){x.status=j.inquiry.status;x.updatedAt=j.inquiry.updatedAt||x.updatedAt}}catch{}}));saveRequests(list);render();announce('Solicitudes actualizadas')}
 function marketView(){return '<section><div class="head"><div><div class="eyebrow">Más productos</div><h2>Explora la selección</h2><p>Productos publicados y disponibles en MR עדולם.</p></div></div>'+cards(products)+'</section>'}
 function simple(title,text){return '<div class="panel"><h2>'+title+'</h2><p>'+text+'</p></div>'}
-function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():accountView();app.dataset.route=p;syncNav(p);crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
+function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():accountView();app.dataset.route=p;syncNav(p);if(changed&&p==='orders'){orderVerification=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}

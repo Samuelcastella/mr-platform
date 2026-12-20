@@ -227,6 +227,55 @@ const run = code => vm.runInContext(code, context);
   assert.match(run('cartView()'), /Selecciona una variante disponible/);
   assert.match(run('checkoutView()'), /Revisa las variantes del carrito/);
 
+  // Pickup tracking uses server state and never invents readiness on a stale response.
+  run("location.hash='#/orders';orderVerification=new Map();saveOrderRefs([{id:88,token:'order-88',orderNumber:'<img src=x>',status:'CONFIRMED',checkoutId:99,checkoutToken:'chk-99',paymentMethod:'CASH',paymentStatus:'PENDING',grandTotalMinor:3000,currency:'HNL',fulfillmentId:77,fulfillmentToken:'ful-77',fulfillmentType:'STORE_PICKUP',fulfillmentStatus:'PENDING'}])");
+  let orderState='CONFIRMED', deliveryState='PENDING', payState='PENDING', failDelivery=false, failPayment=false;
+  let scheduled=0, trackingRequests=0;
+  context.setTimeout=()=>{scheduled++};
+  context.fetch=async url=>{
+    if(url.includes('?token='))trackingRequests++;
+    if(url.includes('/orders/88?'))return {ok:true,json:async()=>({order:{id:88,orderNumber:'<img src=x>',status:orderState}})};
+    if(url.includes('/fulfillments/77?'))return {ok:!failDelivery,json:async()=>({fulfillment:{id:77,orderId:88,orderStatus:orderState,type:'STORE_PICKUP',status:deliveryState}})};
+    if(url.includes('/checkouts/99?'))return {ok:!failPayment,json:async()=>({checkout:{id:99,orderId:88,amountMinor:3000,currency:'HNL',paymentMethod:'CASH',payment:{status:payState}}})};
+    return {ok:false};
+  };
+  run('render()');const onEntry=scheduled;
+  await run('refreshOrders()');
+  assert.equal(trackingRequests,3);
+  assert.equal(scheduled,onEntry,'render after refresh must not schedule another refresh');
+  assert.match(app.innerHTML,/Pedido recibido/);
+  assert.match(app.innerHTML,/Espera a que esté listo/);
+  assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  assert.doesNotMatch(app.innerHTML,/<img src=x>|order-88|chk-99|ful-77/);
+  orderState='PROCESSING';deliveryState='PREPARING';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/Todavía no está listo/);
+  orderState='READY';deliveryState='READY';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/aria-current="step"[^>]*><span[^>]*>3<\/span>Listo para retirar/);
+  assert.match(app.innerHTML,/Confirma con la tienda la ubicación y el horario/);
+  failDelivery=true;
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/No pudimos verificar toda la información/);
+  assert.match(app.innerHTML,/Consulta el estado actual antes de ir/);
+  assert.doesNotMatch(app.innerHTML,/aria-current="step"/);
+  failDelivery=false;failPayment=true;payState='PAID';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  assert.match(app.innerHTML,/No pudimos verificar toda la información/);
+  failPayment=false;await run('refreshOrders()');
+  assert.match(app.innerHTML,/Efectivo · Recibido/);
+  orderState='COMPLETED';deliveryState='DELIVERED';payState='PENDING';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/El retiro está registrado/);
+  assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  orderState='CANCELLED';deliveryState='READY';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/Este pedido está cancelado/);
+  assert.doesNotMatch(app.innerHTML,/aria-current="step"/);
+  context.setTimeout=()=>{};
+  console.log('Tracking checks passed: actual statuses, partial failures, no recursive refresh, cancellation, and escaped references.');
+
   // Journey: scroll updates, no film requests, teardown removes pending work.
   const callbacks = new Map(); let next = 0, scroll = 0, fetches = 0;
   const motion = new EventTarget(); motion.matches = false;
