@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 let source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 // Isolate startup; exercise the actual view functions and catalog synchronization.
 source = source.slice(0, source.indexOf('brand.onclick='));
-const storage = () => ({ removeItem(key) { delete this[key]; } });
+const storage = () => ({ getItem(key) { return this[key] ?? null; }, setItem(key,value) { this[key] = String(value); }, removeItem(key) { delete this[key]; } });
 const input = { value: '' }, app = { dataset: {}, innerHTML: '', focus() {} }, statusNode = {};
 const nav = ['#/', '#/catalog', '#/brand'].map(href => ({
   attrs: { href }, getAttribute(key) { return this.attrs[key]; },
@@ -20,7 +20,7 @@ const document = {
   getElementById(id) { return id === 'status' ? statusNode : null; },
 };
 const context = vm.createContext({
-  console, URL, Intl, document, app, location: { hash: '#/catalog', origin: 'https://example.com' },
+  console, URL, Intl, TextEncoder, document, app, location: { hash: '#/catalog', origin: 'https://example.com' },
   sessionStorage: storage(), localStorage: storage(),
   window: { scrollTo() {}, setTimeout() {} },
   setTimeout() {}, clearTimeout() {}, addEventListener() {}, removeEventListener() {},
@@ -93,6 +93,36 @@ const run = code => vm.runInContext(code, context);
   assert.match(run("productView('c5')"), /id="variantPrice">Precio por confirmar/);
   assert.equal(run("products.find(p=>p.id==='c6').price"), 30.5);
 
+  // Size and availability must refer to the same variant, not the product total.
+  context.fetch = async () => ({ ok: true, json: async () => ({ data: [
+    { id: 7, name: 'Jeans demo', category: 'Pantalones', brand: 'Marca Única',
+      defaultCondition: 'second_hand', stock: 2, price: 30, images: [
+        {url:'/assets/front.svg', altText:'Frente'}, {url:'/assets/back.svg',altText:'Espalda'},
+        {url:'javascript:alert(1)', altText:'No válida'},
+      ], variants:[
+        {id:71,size:'10',available:0,price:30}, {id:72,size:'12',available:2,price:30},
+      ] },
+    { id: 8, name: 'Otro jean demo', category: 'Pantalones', defaultCondition:'new',
+      stock:1,price:45,variants:[{id:81,size:'10',available:1,price:45}] },
+    { id: 9, name: 'Sin condición confirmada', stock:0,price:null,variants:[] },
+  ] }) });
+  await run('syncCatalog()');
+  run("catalogSize='10';catalogAvailable=true");
+  assert.equal(run("filteredProducts().map(p=>p.id).join(',')"), 'c8');
+  run("catalogCondition='second_hand'");
+  assert.equal(run('filteredProducts().length'), 0);
+  run('catalogAvailable=false');
+  assert.equal(run("filteredProducts().map(p=>p.id).join(',')"), 'c7');
+  run("resetCatalog();catalogQuery='marca unica pantalon'");
+  assert.equal(run("filteredProducts().map(p=>p.id).join(',')"), 'c7');
+  assert.match(run('catalog()'), /1 producto para/);
+  assert.match(run("cards([products[0]])"), /Segunda mano · Talla 12/);
+  assert.match(run("productView('c7')"), /Condición: Segunda mano/);
+  assert.doesNotMatch(run("productView('c9')"), /Condición:/);
+  assert.match(run("productView('c7')"), /Ver foto 2 de 2/);
+  assert.doesNotMatch(run("productView('c7')"), /javascript:alert/);
+  run('resetCatalog()');
+
   // Exact-variant purchase behavior: no product-level auto-selection.
   context.fetch = async () => ({ ok: true, json: async () => ({ data: [
     { id: 1, name: 'Camisa negra', category: 'Ropa', price: 320, stock: 3,
@@ -106,6 +136,16 @@ const run = code => vm.runInContext(code, context);
   await run('syncCatalog()');
   assert.match(run("productView('c1')"), /Seleccionar variante/);
   assert.match(run("cards()"), /Elegir opciones/);
+
+  // Legacy uncertainty and known pending attempts must not open a fresh checkout.
+  run("sessionStorage.setItem('mrOrderIdempotency','legacy-qa')");
+  assert.match(run('checkoutView()'), /No pudimos identificar el intento anterior/);
+  assert.doesNotMatch(run('checkoutView()'), /Reanudar pedido/);
+  run("sessionStorage.removeItem('mrOrderIdempotency');sessionStorage.setItem('mrCheckoutAttemptV1',JSON.stringify({fingerprint:'qa',orderNumber:'DEMO-1'}))");
+  assert.match(run('cartView()'), /Reanudar pedido/);
+  assert.match(run('reviewView()'), /DEMO-1/);
+  assert.doesNotMatch(run('checkoutView()'), /Finalizar pedido/);
+  run("sessionStorage.removeItem('mrCheckoutAttemptV1')");
 
   // Cart from before the rollout must require an explicit choice, even with
   // exactly one available server-side variant.
