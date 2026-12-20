@@ -1578,13 +1578,38 @@ async function returnsPage(url:URL,session:Session){
   if(result.response?.status===403)return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso returns.read.</p></div>',session);
   if(!result.response?.ok)return shell('<div class="panel empty"><h2>Devoluciones no disponibles</h2></div>',session);
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
-  const cards=rows.length?rows.map((r:any)=>{
-    let actions="";
-    if(r.status==="REQUESTED")actions='<div class="toolbar"><form method="post" action="/returns/'+Number(r.id)+'/approve"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><button>Aprobar</button></form><form method="post" action="/returns/'+Number(r.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input name="reason" maxlength="500" placeholder="Motivo" required><button class="ghost">Rechazar</button></form></div>';
-    if(r.status==="INSPECTED")actions='<form method="post" action="/returns/'+Number(r.id)+'/complete"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><button>Completar</button></form>';
-    return '<article id="return-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.returnNumber)+'</h3><div class="meta">Pedido '+esc(r.orderNumber)+' · '+esc(r.requestedResolution)+' · '+esc(r.reasonCode)+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+actions+'</article>';
-  }).join(""):'<div class="panel empty">Todavía no hay devoluciones.</div>';
-  return shell('<div class="eyebrow">Devoluciones</div><h1>Cambios y devoluciones</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+  const cards=rows.length?rows.map((r:any)=>'<article id="return-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.returnNumber)+'</h3><div class="meta">Pedido '+esc(r.orderNumber)+'</div></div><span class="pill">'+esc(returnStateLabel(r.status))+'</span></div><p>'+esc(returnResolutionLabel(r.requestedResolution))+' · '+esc(returnReasonLabel(r.reasonCode))+'</p><a class="wq-open" href="/returns/'+Number(r.id)+'">Revisar detalle</a></article>').join(""):'<div class="panel empty">Todavía no hay devoluciones.</div>';
+  return shell('<div class="eyebrow">Devoluciones</div><h1>Cambios y devoluciones</h1><p>Revisa cada artículo y motivo antes de decidir.</p>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+}
+const RETURN_STATE_ES:Record<string,string>={REQUESTED:"En revisión",APPROVED:"Aprobada",REJECTED:"No aprobada",RECEIVED:"Recibida físicamente",INSPECTED:"Inspeccionada",COMPLETED:"Gestión física finalizada",CANCELLED:"Cancelada"};
+const RETURN_RESOLUTION_ES:Record<string,string>={REFUND:"Reembolso solicitado",EXCHANGE:"Cambio solicitado",STORE_CREDIT:"Crédito solicitado",NONE:"Sin resolución económica"};
+const RETURN_REASON_ES:Record<string,string>={FIT:"Talla o ajuste",WRONG_ITEM:"Artículo incorrecto",DAMAGED:"Daño o defecto",NOT_AS_DESCRIBED:"No coincide con la descripción",OTHER:"Otro motivo"};
+const RETURN_DESTINATIONS:Record<string,string>={RESTOCK:"Apto para venta",DAMAGED:"Dañado",QUARANTINE:"Cuarentena / revisión",RETURN_TO_SUPPLIER:"Devolver a proveedor"};
+function returnStateLabel(x:any){return Object.hasOwn(RETURN_STATE_ES,x)?RETURN_STATE_ES[x]:String(x||"Por consultar")}
+function returnResolutionLabel(x:any){return Object.hasOwn(RETURN_RESOLUTION_ES,x)?RETURN_RESOLUTION_ES[x]:String(x||"Por consultar")}
+function returnReasonLabel(x:any){return Object.hasOwn(RETURN_REASON_ES,x)?RETURN_REASON_ES[x]:String(x||"Por consultar")}
+async function returnDetailPage(url:URL,session:Session,id:number){
+ const response=await api("/v1/internal/returns/"+id,{cookieHeader:session.cookieHeader});
+ const r=response.body?.returnCase;
+ if(!response.response?.ok||!r)return shell('<div class="panel"><h2>No se pudo consultar esta devolución</h2><a href="/returns">Volver a devoluciones</a></div>',session);
+ const permissions=new Set(Array.isArray(session.user?.permissions)?session.user.permissions:[]);
+ const hidden='<input type="hidden" name="csrf" value="'+esc(session.csrf)+'">';
+ const action=(kind:string)=>'/returns/'+id+'/'+kind;
+ const items=Array.isArray(r.items)?r.items:[];
+ const listing=items.map((i:any)=>'<article class="item"><h3>'+esc(i.productName)+'</h3><p>SKU '+esc(i.sku)+' · Solicitadas: '+esc(i.quantityRequested)+' · Recibidas: '+esc(i.quantityReceived)+'</p>'+((i.dispositions||[]).map((d:any)=>'<p>'+esc(RETURN_DESTINATIONS[d.disposition]||d.disposition)+' · '+esc(d.quantity)+'</p>').join(""))+'</article>').join("");
+ let controls="";
+ if(r.status==="REQUESTED"&&permissions.has("returns.approve")){
+  controls='<div class="panel"><h2>Decisión sobre la solicitud</h2><p>Aprobar permite coordinar la devolución. No registra reembolso ni reintegra inventario.</p><form method="post" action="'+action("approve")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> He revisado el artículo y el motivo</label><button>Aprobar solicitud</button></form><form method="post" action="'+action("reject")+'" class="toolbar">'+hidden+'<label>Motivo de rechazo<input name="reason" maxlength="500" required></label><button class="ghost">Rechazar solicitud</button></form></div>';
+ }
+ if(r.status==="APPROVED"&&permissions.has("returns.receive")){
+  controls='<div class="panel"><h2>Recepción física</h2><p>Registrar únicamente cuando todas las unidades solicitadas se hayan recibido en la ubicación original del pedido (referencia '+esc(r.orderLocationId)+'). Si falta alguna, no confirmar todavía.</p><form method="post" action="'+action("receive")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> Verifiqué personalmente todas las unidades y su ubicación</label><button>Registrar recepción completa</button></form></div>';
+ }
+ if(r.status==="RECEIVED"&&permissions.has("returns.inspect")){
+  const inputs=items.map((i:any)=>'<fieldset class="panel"><legend>'+esc(i.productName)+' · '+esc(i.sku)+' · '+esc(i.quantityReceived)+' recibidas</legend>'+Object.entries(RETURN_DESTINATIONS).map(([d,label])=>'<label>'+esc(label)+'<input type="number" min="0" max="'+Number(i.quantityReceived)+'" step="1" name="disp_'+Number(i.id)+'_'+d+'" value="0" required></label>').join("")+'<label>Nota de inspección (opcional)<input name="note_'+Number(i.id)+'" maxlength="500"></label></fieldset>').join("");
+  controls='<div class="panel"><h2>Inspección de mercancía</h2><p>Distribuye todas las unidades recibidas entre las cuatro condiciones. Solo las unidades aptas para venta regresarán al inventario disponible; no se debe seleccionar esa opción sin verificar su estado.</p><form method="post" action="'+action("inspect")+'">'+hidden+inputs+'<label><input type="checkbox" name="confirmed" value="yes" required> Inspeccioné físicamente las prendas y confirmé las cantidades</label><button>Registrar inspección</button></form></div>';
+ }
+ if(r.status==="INSPECTED"&&permissions.has("returns.approve"))controls='<div class="panel"><h2>Cierre físico</h2><p>Completar no marca el reembolso como pagado.</p><form method="post" action="'+action("complete")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que finalizó la gestión física</label><button>Completar gestión física</button></form></div>';
+ return shell('<a href="/returns">Volver a devoluciones</a><div class="eyebrow">Posventa</div><h1>'+esc(r.returnNumber)+'</h1>'+opsNotice(url)+'<div class="panel"><p><b>Pedido:</b> '+esc(r.orderNumber)+'</p><p><b>Estado:</b> '+esc(returnStateLabel(r.status))+'</p><p><b>Preferencia del cliente:</b> '+esc(returnResolutionLabel(r.requestedResolution))+'</p><p><b>Motivo:</b> '+esc(returnReasonLabel(r.reasonCode))+'</p><p><b>Nota:</b> '+esc(r.reasonNote||"Sin nota")+'</p><p><b>Resolución económica:</b> '+esc(r.resolutionStatus==="PENDING_HANDOFF"?"Pendiente; no confirma reembolso":r.resolutionStatus==="RESOLVED"?"Registrada; verificar pago por separado":"No requerida")+'</p></div><h2>Artículos de la solicitud</h2>'+listing+controls,session);
 }
 
 
@@ -2769,6 +2794,8 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
     if(url.pathname==="/purchases"&&req.method==="GET")return html(await purchasesPage(url,session));
     if(url.pathname==="/fulfillment"&&req.method==="GET")return html(await fulfillmentPage(url,session));
     if(url.pathname==="/returns"&&req.method==="GET")return html(await returnsPage(url,session));
+    const returnDetail=url.pathname.match(/^\/returns\/(\d+)$/);
+    if(returnDetail&&req.method==="GET")return html(await returnDetailPage(url,session,Number(returnDetail[1])));
     if(url.pathname==="/inventory-adjustments"&&req.method==="GET")return html(await inventoryAdjustmentsPage(url,session));
     if(url.pathname==="/health-desk"&&req.method==="GET")return html(await healthDeskPage(url,session));
     if(url.pathname==="/economic-readiness"&&req.method==="GET")return html(await economicReadinessPage(session));
@@ -3781,15 +3808,45 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       return redirect("/fulfillment?n="+catalogResult(result,"action"));
     }
 
-    const returnAction=url.pathname.match(/^\/returns\/(\d+)\/(approve|reject|complete)$/);
+    const returnAction=url.pathname.match(/^\/returns\/(\d+)\/(approve|reject|receive|inspect|complete)$/);
     if(returnAction&&req.method==="POST"){
       const fd=await req.formData();
       if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
-      const result=await api("/v1/internal/returns/"+Number(returnAction[1])+"/"+returnAction[2],{
-        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
-        body:{reason:String(fd.get("reason")||"").trim()||null}
+      const id=Number(returnAction[1]),kind=returnAction[2],dest="/returns/"+id;
+      if(kind!=="reject"&&fd.get("confirmed")!=="yes")return redirect(dest+"?n=error");
+      let body:any={reason:String(fd.get("reason")||"").trim()||null};
+      let idempotencyKey:string|undefined;
+      if(kind==="receive"||kind==="inspect"){
+        const read=await api("/v1/internal/returns/"+id,{cookieHeader:session.cookieHeader});
+        if(!read.response?.ok||!read.body?.returnCase)return redirect(dest+"?n=error");
+        const r=read.body.returnCase;
+        idempotencyKey="cc-return-"+kind+"-"+id;
+        if(kind==="receive"){
+          body={locationId:Number(r.orderLocationId)};
+        }else{
+          const items=[];
+          for(const item of r.items||[]){
+            const dispositions=[];
+            let sum=0;
+            for(const d of Object.keys(RETURN_DESTINATIONS)){
+              const raw=fd.get("disp_"+Number(item.id)+"_"+d);
+              if(typeof raw!=="string"||!/^\d+$/.test(raw))return redirect(dest+"?n=error");
+              const quantity=Number(raw);
+              if(!Number.isSafeInteger(quantity)||quantity<0||quantity>Number(item.quantityReceived))return redirect(dest+"?n=error");
+              sum+=quantity;
+              if(quantity)dispositions.push({disposition:d,quantity,notes:String(fd.get("note_"+Number(item.id))||"").trim().slice(0,500)||null});
+            }
+            if(sum!==Number(item.quantityReceived))return redirect(dest+"?n=error");
+            items.push({returnItemId:Number(item.id),dispositions});
+          }
+          if(!items.length)return redirect(dest+"?n=error");
+          body={items};
+        }
+      }
+      const result=await api("/v1/internal/returns/"+id+"/"+kind,{
+        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey,body
       });
-      return redirect("/returns?n="+catalogResult(result,"action"));
+      return redirect(dest+"?n="+catalogResult(result,"action"));
     }
 
     if(url.pathname==="/export/inquiries.csv"&&req.method==="GET"){

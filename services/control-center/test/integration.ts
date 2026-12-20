@@ -454,6 +454,45 @@ try {
     "acciones del panel quedan auditadas como usuario humano"
   );
 
+  // M09: a customer request reaches the actual staff UI, and physical/financial stages remain separate.
+  const returnToken=crypto.randomUUID();
+  const [retOrder]=await db`
+    INSERT INTO orders(order_number,public_token,channel,status,currency,subtotal_minor,discount_total_minor,tax_total_minor,shipping_total_minor,grand_total_minor,location_id,idempotency_key,idempotency_hash)
+    VALUES(${"MR-RETURN-DEMO-"+crypto.randomUUID()},${returnToken},'WEB','COMPLETED','HNL',60000,0,0,0,60000,${purchaseLocationId},${crypto.randomUUID()},${crypto.randomUUID()}) RETURNING id`;
+  const [retItem]=await db`
+    INSERT INTO order_items(order_id,variant_id,sku_snapshot,product_name_snapshot,variant_snapshot,quantity,unit_price_minor,currency,line_total_minor)
+    VALUES(${retOrder.id},${purchaseVariantId},'RETURN-DEMO','Prenda DEMO posventa','{}'::jsonb,2,30000,'HNL',60000) RETURNING id`;
+  const publicReturn=await jsonApi("/v1/orders/"+retOrder.id+"/returns",{method:"POST",headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID()},body:JSON.stringify({orderToken:returnToken,items:[{orderItemId:Number(retItem.id),quantity:2}],reasonCode:"FIT",reasonNote:"DEMO <img src=x>",requestedResolution:"REFUND"})});
+  ok(publicReturn.response.status===201,"solicitud pública creada para control center");
+  const rId=publicReturn.body.returnCase.id,detail="/returns/"+rId;
+  const getDetail=async()=>await (await fetch(centerBase+detail,{headers:{cookie:cookies}})).text();
+  const queueHtml=await (await fetch(centerBase+"/returns",{headers:{cookie:cookies}})).text();
+  ok(queueHtml.includes(publicReturn.body.returnCase.returnNumber)&&queueHtml.includes(detail),"cola incluye solicitud pública y enlace exacto");
+  const firstDetail=await getDetail();
+  ok(firstDetail.includes("Prenda DEMO posventa")&&firstDetail.includes("DEMO &lt;img src=x&gt;")&&!firstDetail.includes("DEMO <img src=x>")&&firstDetail.includes("Aprobar solicitud"),"detalle muestra prenda y motivo escapado antes de aprobar");
+  const postAction=async(action:string,fields:Record<string,string>)=>fetch(centerBase+detail+"/"+action,{method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,...fields}),redirect:"manual"});
+  const [beforeReturnStock]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${purchaseVariantId} AND location_id=${purchaseLocationId}`;
+  const missingApprove=await postAction("approve",{});
+  ok(missingApprove.headers.get("location")?.includes("n=error"),"no aprueba sin confirmación explícita");
+  const approveReturn=await postAction("approve",{confirmed:"yes"});
+  ok(approveReturn.headers.get("location")?.includes("n=action")&&(await getDetail()).includes("Registrar recepción completa"),"aprueba y habilita recepción física");
+  const receiveReturn=await postAction("receive",{confirmed:"yes"});
+  ok(receiveReturn.headers.get("location")?.includes("n=action")&&(await getDetail()).includes("Registrar inspección"),"registra recepción y habilita inspección");
+  const [returnLine]=await db`SELECT id FROM return_items WHERE return_case_id=${rId}`;
+  const fields={confirmed:"yes",["disp_"+returnLine.id+"_RESTOCK"]:"1",["disp_"+returnLine.id+"_DAMAGED"]:"0",["disp_"+returnLine.id+"_QUARANTINE"]:"1",["disp_"+returnLine.id+"_RETURN_TO_SUPPLIER"]:"0"};
+  const badInspect=await postAction("inspect",{...fields,["disp_"+returnLine.id+"_QUARANTINE"]:"0"});
+  ok(badInspect.headers.get("location")?.includes("n=error"),"inspección rechaza suma distinta de unidades recibidas");
+  const inspect=await postAction("inspect",fields);
+  ok(inspect.headers.get("location")?.includes("n=action"),"inspección registra disposición explícita");
+  const [stockAfter]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${purchaseVariantId} AND location_id=${purchaseLocationId}`;
+  ok(stockAfter.quantity===beforeReturnStock.quantity+1&&stockAfter.reserved===beforeReturnStock.reserved,"solo repone la unidad apta para venta");
+  const retryInspect=await postAction("inspect",fields);
+  const [stockRetried]=await db`SELECT quantity FROM inventory WHERE variant_id=${purchaseVariantId} AND location_id=${purchaseLocationId}`;
+  ok(retryInspect.headers.get("location")?.includes("n=action")&&stockRetried.quantity===stockAfter.quantity,"reintento inspección no duplica reposición");
+  const closeReturn=await postAction("complete",{confirmed:"yes"});
+  ok(closeReturn.headers.get("location")?.includes("n=action"),"control center completa gestión física");
+  const history=await jsonApi("/v1/orders/"+retOrder.id+"/returns?token="+returnToken);
+  ok(history.body.returns?.[0]?.status==="COMPLETED"&&history.body.returns?.[0]?.resolutionStatus==="PENDING_HANDOFF","cliente ve cierre físico y resolución económica pendiente");
   const logout = await fetch(centerBase + "/logout", {
     method: "POST",
     redirect: "manual",

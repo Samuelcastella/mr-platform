@@ -2,6 +2,7 @@ import {
   auditActor,
   authorizeInternal,
   writeAuditEvent,
+  readStaffSession,
   type InternalActor
 } from "./auth";
 
@@ -321,19 +322,73 @@ function normalizeCreateBody(body: any) {
   };
 }
 
-async function createReturnCase(req: Request, db: DB) {
-  const key = clean(req.headers.get("idempotency-key"), 128);
-  if (key.length < 8) {
+const CUSTOMER_REASONS = new Set(["FIT","WRONG_ITEM","DAMAGED","NOT_AS_DESCRIBED","OTHER"]);
+async function loadCustomerReturnCases(db: DB, orderId: number, caseId: number|null=null) {
+  // Separate projection: internal notes, staff IDs, dispositions and tokens are never queried here.
+  const rows=await db`
+    SELECT id,return_number,status,requested_resolution,resolution_status,requested_at,updated_at
+    FROM return_cases WHERE order_id=${orderId}
+      AND (${caseId}::bigint IS NULL OR id=${caseId})
+    ORDER BY id DESC LIMIT 51`;
+  const ids=rows.slice(0,50).map((r:any)=>Number(r.id));
+  const items=ids.length?await db`
+    SELECT return_case_id,order_item_id,sku_snapshot,product_name_snapshot,quantity_requested,quantity_received
+    FROM return_items WHERE return_case_id IN (
+      SELECT value::bigint FROM jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb)
+    ) ORDER BY id`:[];
+  const byCase=new Map<number,any[]>();
+  for(const item of items){
+    const id=Number(item.return_case_id),list=byCase.get(id)||[];
+    list.push({orderItemId:Number(item.order_item_id),sku:item.sku_snapshot,productName:item.product_name_snapshot,quantityRequested:Number(item.quantity_requested),quantityReceived:Number(item.quantity_received)});
+    byCase.set(id,list);
+  }
+  return {
+    returns:rows.slice(0,50).map((r:any)=>({id:Number(r.id),returnNumber:r.return_number,status:r.status,requestedResolution:r.requested_resolution,resolutionStatus:r.resolution_status,requestedAt:r.requested_at,updatedAt:r.updated_at,items:byCase.get(Number(r.id))||[]})),
+    hasMore:rows.length>50
+  };
+}
+async function listCustomerReturns(req: Request, url: URL, db: DB, orderId: number) {
+  const token=clean(url.searchParams.get("token"),128);
+  if (!token) return json({error:"not_found"},404);
+  const order=await db`SELECT id FROM orders WHERE id=${orderId} AND public_token=${token}`;
+  if (!order.length) return json({error:"not_found"},404);
+  return json(await loadCustomerReturnCases(db,orderId));
+}
+async function createReturnCase(req: Request, db: DB, publicOrderId?: number) {
+  const customer=publicOrderId!==undefined;
+  const rawKey = clean(req.headers.get("idempotency-key"), 128);
+  if (rawKey.length < 8) {
     return json({ error: "idempotency_key_required" }, 400);
   }
 
   let body: any;
   try {
-    body = await req.json();
+    if(customer) {
+      const reader=req.body?.getReader();
+      if(!reader)return json({error:"invalid_json"},400);
+      const chunks:Uint8Array[]=[];let length=0;
+      for(;;){
+        const part=await reader.read();if(part.done)break;
+        length+=part.value.byteLength;
+        if(length>16384){await reader.cancel();return json({error:"payload_too_large"},413)}
+        chunks.push(part.value);
+      }
+      body=JSON.parse(await new Blob(chunks).text());
+    } else body = await req.json();
   } catch {
     return json({ error: "invalid_json" }, 400);
   }
 
+  if (customer) {
+    const token=clean(body?.orderToken,128);
+    if (!token) return json({error:"not_found"},404);
+    const access=await db`SELECT id FROM orders WHERE id=${publicOrderId} AND public_token=${token}`;
+    if (!access.length) return json({error:"not_found"},404);
+    if (!CUSTOMER_REASONS.has(body?.reasonCode)|| !["REFUND","EXCHANGE"].includes(body?.requestedResolution)) return json({error:"invalid_customer_request"},400);
+    if (typeof body?.reasonNote === "string" && body.reasonNote.length>1000) return json({error:"note_too_long"},400);
+    body={...body,orderId:publicOrderId};
+  }
+  const key = customer ? "customer-return:"+requestHash([publicOrderId,rawKey]) : rawKey;
   const normalized = normalizeCreateBody(body);
   if ("error" in normalized) {
     return json({ error: normalized.error }, 400);
@@ -354,29 +409,18 @@ async function createReturnCase(req: Request, db: DB) {
     }, 409);
   }
 
-  const auth = await authorizeInternal(req, db, "returns.create", {
-    locationId: Number(order.location_id),
-    mutation: true
-  });
-  if (!auth.ok) return auth.response;
-
-  const hash = requestHash(normalized.value);
-  const existing = await db`
-    SELECT id, idempotency_hash
-    FROM return_cases
-    WHERE idempotency_key = ${key}
-    LIMIT 1`;
-  if (existing.length) {
-    if (existing[0].idempotency_hash !== hash) {
-      return json({ error: "idempotency_conflict" }, 409);
-    }
-    return json({
-      returnCase: await loadReturnCase(db, Number(existing[0].id)),
-      replayed: true
+  let requestActor: InternalActor;
+  if (customer) requestActor={type:"SERVICE",service:"storefront-customer"};
+  else {
+    const auth = await authorizeInternal(req, db, "returns.create", {
+      locationId: Number(order.location_id),
+      mutation: true
     });
+    if (!auth.ok) return auth.response;
+    requestActor=auth.actor;
   }
-
-  const actor = actorFields(auth.actor);
+  const hash = requestHash(normalized.value);
+  const actor = actorFields(requestActor);
 
   const result: any = await db.begin(async (tx: DB) => {
     const lockedOrder = await tx`
@@ -393,6 +437,15 @@ async function createReturnCase(req: Request, db: DB) {
       };
     }
 
+    if (customer) {
+      const authorized=await tx`SELECT id FROM orders WHERE id=${publicOrderId} AND public_token=${clean(body?.orderToken,128)}`;
+      if (!authorized.length) return {error:"not_found",status:404};
+    }
+    const existing=await tx`SELECT id, order_id, idempotency_hash FROM return_cases WHERE idempotency_key=${key} LIMIT 1`;
+    if (existing.length) {
+      if (Number(existing[0].order_id)!==normalized.value.orderId || existing[0].idempotency_hash!==hash) return {error:"idempotency_conflict",status:409};
+      return {returnCaseId:Number(existing[0].id),replayed:true};
+    }
     const itemSnapshots: any[] = [];
 
     for (const requested of normalized.value.items) {
@@ -402,6 +455,7 @@ async function createReturnCase(req: Request, db: DB) {
           product_name_snapshot, quantity
         FROM order_items
         WHERE id = ${requested.orderItemId}
+          AND (NOT ${customer} OR order_id=${normalized.value.orderId})
         FOR UPDATE`;
       if (!itemRows.length) {
         return {
@@ -485,7 +539,7 @@ async function createReturnCase(req: Request, db: DB) {
     }
 
     await writeAuditEvent(tx, {
-      ...auditActor(auth.actor),
+      ...auditActor(requestActor),
       action: "return.requested",
       resourceType: "ReturnCase",
       resourceId: returnCaseId,
@@ -507,14 +561,19 @@ async function createReturnCase(req: Request, db: DB) {
 
   if (result.error) return json(result, result.status || 409);
 
-  return json({
-    returnCase: await loadReturnCase(db, result.returnCaseId)
-  }, 201);
+  const loaded=customer?(await loadCustomerReturnCases(db,normalized.value.orderId,result.returnCaseId)).returns[0]:await loadReturnCase(db,result.returnCaseId);
+  return json({returnCase:loaded,...(result.replayed?{replayed:true}:{})},result.replayed?200:201);
 }
 
 async function listReturnCases(req: Request, url: URL, db: DB) {
   const auth = await authorizeInternal(req, db, "returns.read");
-  if (!auth.ok) return auth.response;
+  let scopeIds:number[]|null=null;
+  if (!auth.ok) {
+    if(auth.response.status!==403)return auth.response;
+    const actor=await readStaffSession(req,db);
+    scopeIds=actor?.grants.filter(g=>g.permission==="returns.read"&&g.scopeType==="LOCATION"&&g.locationId!=null).map(g=>Number(g.locationId))||[];
+    if(!scopeIds.length)return auth.response;
+  }
 
   const status = clean(url.searchParams.get("status"), 32).toUpperCase();
   if (status && !RETURN_STATUSES.has(status)) {
@@ -538,6 +597,7 @@ async function listReturnCases(req: Request, url: URL, db: DB) {
     JOIN orders o ON o.id = r.order_id
     WHERE (${status || null}::text IS NULL OR r.status = ${status || null}::text)
       AND (${orderId}::bigint IS NULL OR r.order_id = ${orderId}::bigint)
+      AND (${scopeIds===null} OR o.location_id IN (SELECT value::bigint FROM jsonb_array_elements_text(${JSON.stringify(scopeIds||[])}::text::jsonb)))
     ORDER BY r.created_at DESC
     LIMIT 100`;
 
@@ -1076,6 +1136,17 @@ async function inspectReturnCase(req: Request, db: DB, id: number) {
 }
 
 export async function handleReturns(req: Request, url: URL, db: DB) {
+  const customerRoute=url.pathname.match(/^\/v1\/orders\/(\d+)\/returns$/);
+  if (customerRoute) {
+    const orderId=Number(customerRoute[1]);
+    if(!Number.isSafeInteger(orderId)||orderId<1)return json({error:"not_found"},404);
+    if(req.method==="GET")return listCustomerReturns(req,url,db,orderId);
+    if(req.method==="POST"){
+      if(Number(req.headers.get("content-length")||0)>16384)return json({error:"payload_too_large"},413);
+      return createReturnCase(req,db,orderId);
+    }
+    return json({error:"method_not_allowed"},405);
+  }
   if (url.pathname === "/v1/internal/returns" && req.method === "POST") {
     return createReturnCase(req, db);
   }

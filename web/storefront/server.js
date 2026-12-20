@@ -71,15 +71,16 @@ http.createServer(async (req, res) => {
     const canSubmitInquiry = req.method === 'POST' && upstreamPath === '/v1/inquiries';
     const canSubmitEvent = req.method === 'POST' && upstreamPath === '/v1/events';
     const canSubmitOrder = req.method === 'POST' && (upstreamPath === '/v1/orders' || /^\/v1\/orders\/\d+\/(confirm|cancel)$/.test(upstreamPath));
+    const canSubmitReturn = req.method === 'POST' && /^\/v1\/orders\/\d+\/returns$/.test(upstreamPath);
     const canSubmitCheckout = req.method === 'POST' && upstreamPath === '/v1/checkouts';
     const canSubmitFulfillment = req.method === 'POST' && upstreamPath === '/v1/fulfillments';
-    if (!canRead && !canSubmitRestock && !canSubmitInquiry && !canSubmitEvent && !canSubmitOrder && !canSubmitCheckout && !canSubmitFulfillment) { res.writeHead(405, { ...h, allow: 'GET, POST' }); res.end('{"error":"method_not_allowed"}'); return; }
+    if (!canRead && !canSubmitRestock && !canSubmitInquiry && !canSubmitEvent && !canSubmitOrder && !canSubmitCheckout && !canSubmitFulfillment && !canSubmitReturn) { res.writeHead(405, { ...h, allow: 'GET, POST' }); res.end('{"error":"method_not_allowed"}'); return; }
     try {
       const headers = {};
       let body;
-      if (canSubmitInquiry || canSubmitEvent || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment) {
+      if (canSubmitInquiry || canSubmitEvent || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) {
         headers['content-type'] = 'application/json';
-        if ((canSubmitOrder || canSubmitCheckout || canSubmitFulfillment) && req.headers['idempotency-key']) headers['idempotency-key'] = String(req.headers['idempotency-key']).slice(0, 128);
+        if ((canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) && req.headers['idempotency-key']) headers['idempotency-key'] = String(req.headers['idempotency-key']).slice(0, 128);
         const chunks = [];
         let total = 0;
         const limit = (canSubmitOrder || canSubmitCheckout || canSubmitFulfillment) ? 32768 : 16384;

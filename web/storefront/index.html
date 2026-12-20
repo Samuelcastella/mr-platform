@@ -180,7 +180,7 @@ header a:focus-visible,header button:focus-visible{outline:3px solid var(--gold2
 .product-thumb img{width:100%;height:100%;display:block;object-fit:cover;border-radius:4px}
 @media(max-width:700px){.product-detail-grid{grid-template-columns:minmax(0,1fr);gap:16px}.product-gallery .product-hero-photo{max-height:420px;aspect-ratio:4/3}.catalog-refine .catalog-field{flex:1 1 112px}}
 /* Customer tracking, independent physical and payment states. */
-.tracking-head{gap:16px}.tracking-head #refreshOrdersButton{color:#181818;background:#fff;border:1px solid #181818;padding:8px 12px;flex-shrink:0}.tracking-head #refreshOrdersButton:disabled{opacity:.65;cursor:wait}.order-card{margin-bottom:16px}.order-card h3{margin:4px 0;text-wrap:balance;overflow-wrap:anywhere}
+.tracking-head{gap:16px}.tracking-head #refreshOrdersButton{color:#181818;background:#fff;border:1px solid #181818;padding:8px 12px;flex-shrink:0}.tracking-head #refreshOrdersButton:disabled{opacity:.65;cursor:wait}.return-form{margin-bottom:24px}.return-form textarea{width:100%;padding:12px;border:1px solid #999;border-radius:8px;font:inherit}.return-form .primary{margin-top:16px}.order-card{margin-bottom:16px}.order-card h3{margin:4px 0;text-wrap:balance;overflow-wrap:anywhere}
 .pickup-steps{list-style:none;padding:0;display:grid;gap:8px;margin:16px 0}
 .pickup-steps li{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;border:1px solid #ddd;font-size:14px;line-height:20px}
 .pickup-steps li[aria-current="step"]{border-color:#181818;background:#181818;color:white;font-weight:600}
@@ -592,7 +592,7 @@ function ordersView(){
  const v=orderVerification.get(String(o.id));
  const exact=!!v?.order&&!!v?.delivery&&v.consistent;
  const note=orderRefreshBusy?'Consultando el estado actual…':!v?'Estado guardado. Actualiza para comprobarlo.':v.order&&v.delivery&&v.payment&&v.consistent?'Verificado: '+new Date(v.at).toLocaleString('es-HN'):'No pudimos verificar toda la información. Los datos guardados pueden estar desactualizados.';
- return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<a href="#/connect">Pedir ayuda con el pedido</a></article>';
+ return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<div class="product-actions"><a class="small" href="#/returns/'+encodeURIComponent(o.id)+'">Devoluciones y cambios</a><a href="#/connect">Pedir ayuda con el pedido</a></div></article>';
  }).join('')+'</section>';
 }
 async function readTrackingResource(path,id,token,key){
@@ -638,6 +638,95 @@ async function refreshOrders(verbose=false){
   orderRefreshBusy=false;
   if(location.hash==='#/orders')render();
  }
+}
+const RETURN_LABELS={REQUESTED:'En revisión',APPROVED:'Aprobada',REJECTED:'No aprobada',RECEIVED:'Prenda recibida',INSPECTED:'Prenda inspeccionada',COMPLETED:'Gestión física finalizada',CANCELLED:'Cancelada'};
+const RETURN_RESOLUTION={REFUND:'Reembolso solicitado',EXCHANGE:'Cambio solicitado',STORE_CREDIT:'Crédito solicitado',NONE:'Sin resolución económica'};
+const RETURN_RESULT={PENDING_HANDOFF:'Resolución económica pendiente',RESOLVED:'Resolución registrada; consulta el pago por separado',NOT_REQUIRED:'No requiere resolución económica'};
+const RETURN_REASONS={FIT:'Talla o ajuste',WRONG_ITEM:'Artículo incorrecto',DAMAGED:'Daño o defecto',NOT_AS_DESCRIBED:'No coincide con la descripción',OTHER:'Otro motivo'};
+const RETURN_ERRORS={order_not_returnable:'La compra aún no está registrada como entregada. Pide ayuda si ya recibiste la prenda.',return_quantity_exceeded:'La cantidad supera las piezas disponibles para solicitar devolución. Actualiza el historial.',order_item_not_found:'La prenda no pertenece a esta compra.',invalid_quantity:'Revisa la cantidad.',invalid_customer_request:'Revisa el motivo y tipo de solicitud.',note_too_long:'La nota debe tener como máximo 1000 caracteres.',not_found:'No pudimos verificar esta compra en el navegador.',idempotency_conflict:'El intento necesita revisión del equipo. No inicies otra devolución para esta prenda.'};
+let returnPage={id:null,loading:false,order:null,returns:null,hasMore:false,error:'',notice:''};
+let returnRequestBusy=false, returnReadSequence=0;
+function returnRef(id){return orderRefs().find(x=>String(x.id)===String(id))}
+function attemptReturnKey(id){return 'mrReturnAttemptV1:'+id}
+function savedReturnAttempt(id){try{return JSON.parse(sessionStorage.getItem(attemptReturnKey(id))||'null')}catch{return null}}
+function returnRouteActive(id){return location.hash==='#/returns/'+id}
+function returnCaseCard(c){
+ return '<article class="panel order-card"><div class="row"><h3>'+escapeHTML(c.returnNumber)+'</h3><span class="badge">'+knownLabel(RETURN_LABELS,c.status)+'</span></div><ul>'+((Array.isArray(c.items)?c.items:[]).map(i=>'<li>'+escapeHTML(i.productName)+' · '+escapeHTML(i.sku)+' × '+escapeHTML(i.quantityRequested)+'</li>').join(''))+'</ul><p>'+knownLabel(RETURN_RESOLUTION,c.requestedResolution)+'</p><p>'+knownLabel(RETURN_RESULT,c.resolutionStatus)+'</p></article>';
+}
+function returnRemaining(order,cases){
+ const used=new Map();
+ for(const c of cases){if(['REJECTED','CANCELLED'].includes(c.status))continue;
+  for(const i of c.items||[])used.set(Number(i.orderItemId),(used.get(Number(i.orderItemId))||0)+Number(i.quantityRequested||0));
+ }
+ return (order.items||[]).map(i=>({...i,remaining:Math.max(0,Number(i.quantity)-(used.get(Number(i.id))||0))})).filter(i=>Number.isSafeInteger(i.id)&&Number.isSafeInteger(i.remaining)&&i.remaining>0);
+}
+function returnView(id){
+ const ref=returnRef(id),pending=savedReturnAttempt(id),data=returnPage.id===String(id)?returnPage:{loading:true};
+ let out='<section><div class="head tracking-head"><div><div class="eyebrow">Posventa</div><h2>Devoluciones y cambios</h2><p>Compra '+escapeHTML(ref?.orderNumber||'')+'</p></div><button class="small" onclick="go(\'orders\')">Volver a mis pedidos</button></div>';
+ if(!ref)return out+'<div class="panel"><p>Esta compra no está guardada en este navegador.</p><a href="#/orders">Buscar en mis pedidos</a></div></section>';
+ if(data.notice)out+='<p class="panel" role="status">'+escapeHTML(data.notice)+'</p>';
+ if(data.error)out+='<p class="panel" role="alert">'+escapeHTML(data.error)+'</p>';
+ if(pending){
+  out+='<div class="panel"><h3>Solicitud pendiente de confirmar</h3><p>Reanuda el mismo intento; no necesitas registrar otra solicitud.</p><button class="primary" onclick="resumeReturn('+Number(id)+')"'+(returnRequestBusy?' disabled':'')+'>Reanudar solicitud</button></div>';
+ }
+ if(data.loading)return out+'<p role="status">Consultando compra y solicitudes…</p></section>';
+ if(!data.order||!Array.isArray(data.returns))return out+'<div class="panel"><p>No pudimos verificar la compra y el historial. Intenta nuevamente.</p><button class="small" onclick="loadReturnPage('+Number(id)+')">Actualizar</button></div></section>';
+ const eligible=['DELIVERED','COMPLETED'].includes(data.order.status);
+ const remaining=returnRemaining(data.order,data.returns);
+ if(!pending&&eligible&&remaining.length&&!data.hasMore){
+  const options=remaining.map(i=>{
+   const variant=[i.variant?.size,i.variant?.color].filter(Boolean).join(' · ');
+   return '<option value="'+i.id+'" data-max="'+i.remaining+'">'+escapeHTML(i.productName)+(variant?' · '+escapeHTML(variant):'')+' · '+escapeHTML(i.sku)+' ('+i.remaining+' disponibles)</option>';
+  }).join('');
+  out+='<form class="panel return-form" onsubmit="submitReturn(event,'+Number(id)+')"><h3>Solicitar revisión de una prenda</h3><p>El equipo revisará la solicitud. No es una devolución aprobada ni un reembolso realizado.</p><div class="form-grid"><div class="field full"><label for="returnItem">Prenda de esta compra</label><select id="returnItem" required onchange="updateReturnQuantity()">'+options+'</select></div><div class="field"><label for="returnQty">Cantidad</label><input id="returnQty" required type="number" inputmode="numeric" min="1" max="'+remaining[0].remaining+'" value="1"></div><div class="field"><label for="returnResolution">Qué prefieres</label><select id="returnResolution" required><option value="">Selecciona</option><option value="EXCHANGE">Cambio</option><option value="REFUND">Reembolso</option></select></div><div class="field full"><label for="returnReason">Motivo</label><select id="returnReason" required><option value="">Selecciona</option>'+Object.entries(RETURN_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><div class="field full"><label for="returnNote">Describe el problema (opcional)</label><textarea id="returnNote" maxlength="1000" rows="3" placeholder="No incluyas contraseñas ni datos bancarios"></textarea></div></div><button class="primary" type="submit">Enviar solicitud de revisión</button></form>';
+ }else if(!pending)out+='<div class="panel"><p>'+(!eligible?'Puedes solicitar una devolución cuando la compra esté registrada como entregada.':data.hasMore?'Hay más solicitudes de las que se muestran aquí. Pide ayuda para revisar las restantes.':'No quedan piezas disponibles para solicitar otra devolución.')+'</p><a href="#/connect">Pedir ayuda</a></div>';
+ out+='<div class="head tracking-head"><h3>Historial de solicitudes</h3><button class="small" onclick="loadReturnPage('+Number(id)+')">Actualizar historial</button></div>';
+ return out+(data.returns.length?data.returns.map(returnCaseCard).join(''):'<p>Esta compra todavía no tiene solicitudes.</p>')+'</section>';
+}
+function updateReturnQuantity(){const select=document.getElementById('returnItem'),qty=document.getElementById('returnQty');if(select&&qty){qty.max=select.selectedOptions[0]?.dataset.max||1;qty.value='1'}}
+async function loadReturnPage(id,notice='',error=''){
+ const ref=returnRef(id),sequence=++returnReadSequence;
+ returnPage={id:String(id),loading:true,order:null,returns:null,error,notice};
+ if(returnRouteActive(id))render();
+ if(!ref){returnPage.loading=false;if(returnRouteActive(id))render();return}
+ try{
+  const [o,r]=await Promise.all([
+   readTrackingResource('orders',id,ref.token,'order'),
+   fetch('/api/v1/orders/'+encodeURIComponent(id)+'/returns?token='+encodeURIComponent(ref.token),{cache:'no-store'})
+  ]);
+  const j=r.ok?await r.json():null;
+  if(sequence!==returnReadSequence)return;
+  returnPage={id:String(id),loading:false,order:o,returns:j&&Array.isArray(j.returns)?j.returns:null,hasMore:j?.hasMore===true,error,notice};
+ }catch{if(sequence!==returnReadSequence)return;returnPage.loading=false;returnPage.error='No pudimos consultar la información.'}
+ if(returnRouteActive(id))render();
+}
+async function submitReturn(event,id){
+ event.preventDefault();if(returnRequestBusy||savedReturnAttempt(id))return;
+ const form=event.currentTarget;if(!form.reportValidity())return;
+ const item=Number(document.getElementById('returnItem').value),quantity=Number(document.getElementById('returnQty').value);
+ const resolution=document.getElementById('returnResolution').value,reason=document.getElementById('returnReason').value,note=document.getElementById('returnNote').value.trim();
+ if(!Number.isSafeInteger(item)||!Number.isSafeInteger(quantity)||quantity<1||!['REFUND','EXCHANGE'].includes(resolution)||!Object.hasOwn(RETURN_REASONS,reason))return;
+ const attempt={key:crypto.randomUUID(),payload:{items:[{orderItemId:item,quantity}],requestedResolution:resolution,reasonCode:reason,reasonNote:note}};
+ sessionStorage.setItem(attemptReturnKey(id),JSON.stringify(attempt));
+ await resumeReturn(id);
+}
+async function resumeReturn(id){
+ const ref=returnRef(id),attempt=savedReturnAttempt(id);
+ if(!ref||!attempt?.key||!attempt.payload||returnRequestBusy)return;
+ returnRequestBusy=true;if(returnRouteActive(id))render();
+ let notice='',error='';
+ try{
+  const r=await fetch('/api/v1/orders/'+encodeURIComponent(id)+'/returns',{method:'POST',headers:{'content-type':'application/json','idempotency-key':attempt.key},body:JSON.stringify({...attempt.payload,orderToken:ref.token})});
+  const j=await r.json();
+  if(r.ok&&j.returnCase?.returnNumber){
+   sessionStorage.removeItem(attemptReturnKey(id));notice='Solicitud registrada: '+j.returnCase.returnNumber+'. Consulta su estado aquí.';
+  }else if([400,404,409].includes(r.status)&&Object.hasOwn(RETURN_ERRORS,j.error)){
+   error=RETURN_ERRORS[j.error];
+   if(j.error!=='idempotency_conflict')sessionStorage.removeItem(attemptReturnKey(id));
+  }else error='No pudimos confirmar la solicitud. Reanuda el mismo intento.';
+ }catch{error='Se interrumpió la conexión. Reanuda el mismo intento.'}
+ finally{returnRequestBusy=false}
+ if(returnRouteActive(id))await loadReturnPage(id,notice,error);
 }
 function toggleOrder(i,b){}
 function stockData(){return authoritativeStock}function adjustStock(id,d){announce('El inventario se administra desde el panel interno')}
@@ -689,7 +778,7 @@ function requestsView(){let list=requestsStore();if(!list.length)return '<sectio
 async function refreshRequests(){let list=requestsStore();if(!list.length)return;announce('Actualizando solicitudes');await Promise.all(list.map(async x=>{try{let r=await fetch('/api/v1/inquiries/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token));if(!r.ok)return;let j=await r.json();if(j.inquiry){x.status=j.inquiry.status;x.updatedAt=j.inquiry.updatedAt||x.updatedAt}}catch{}}));saveRequests(list);render();announce('Solicitudes actualizadas')}
 function marketView(){return '<section><div class="head"><div><div class="eyebrow">Más productos</div><h2>Explora la selección</h2><p>Productos publicados y disponibles en MR עדולם.</p></div></div>'+cards(products)+'</section>'}
 function simple(title,text){return '<div class="panel"><h2>'+title+'</h2><p>'+text+'</p></div>'}
-function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():accountView();app.dataset.route=p;syncNav(p);if(changed&&p==='orders'){orderVerification=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
+function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncNav(p);if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='orders'){orderVerification=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}

@@ -276,6 +276,28 @@ const run = code => vm.runInContext(code, context);
   context.setTimeout=()=>{};
   console.log('Tracking checks passed: actual statuses, partial failures, no recursive refresh, cancellation, and escaped references.');
 
+  // Public return page: exact historical line, quantity available and separate resolution.
+  run(`returnPage={id:'88',loading:false,order:{id:88,status:'COMPLETED',items:[{id:7,quantity:2,productName:'<img src=x>',sku:'DEMO-A',variant:{size:'10',color:'Negro'}}]},returns:[],hasMore:false,error:'',notice:''}`);
+  assert.match(run("returnView('88')"),/Solicitar revisión de una prenda/);
+  assert.match(run("returnView('88')"),/Talla o ajuste/);
+  assert.match(run("returnView('88')"),/max="2"/);
+  assert.doesNotMatch(run("returnView('88')"),/<img src=x>|order-88|chk-99/);
+  run(`returnPage.returns=[{returnNumber:'RET-DEMO',status:'APPROVED',requestedResolution:'REFUND',resolutionStatus:'PENDING_HANDOFF',items:[{orderItemId:7,quantityRequested:1,sku:'DEMO-A',productName:'Demostración'}]}]`);
+  assert.match(run("returnView('88')"),/max="1"/);
+  assert.match(run("returnView('88')"),/Resolución económica pendiente/);
+  run('returnPage.returns[0].items[0].quantityRequested=2');
+  assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión/);
+  run("returnPage.returns[0].status='REJECTED'");
+  assert.match(run("returnView('88')"),/max="2"/);
+  run("returnPage.order.status='CONFIRMED'");
+  assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión/);
+  assert.match(run("returnView('88')"),/registrada como entregada/);
+  run("returnPage.order.status='COMPLETED';sessionStorage.setItem(attemptReturnKey(88),JSON.stringify({key:'demo-key',payload:{}}))");
+  assert.match(run("returnView('88')"),/Reanudar solicitud/);
+  assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión|demo-key/);
+  run("sessionStorage.removeItem(attemptReturnKey(88))");
+  console.log('Returns design checks: exact line, remaining quantity, pending resolution, rejection, and resume.');
+
   // Journey: scroll updates, no film requests, teardown removes pending work.
   const callbacks = new Map(); let next = 0, scroll = 0, fetches = 0;
   const motion = new EventTarget(); motion.matches = false;
