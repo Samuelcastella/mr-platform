@@ -26,3 +26,7 @@ Fuente del despliegue: entorno production del proyecto MR en Railway.
 5. Diseñar el caso de cambio con reserva/entrega del artículo sustituto; margen histórico, impuestos y descuentos, otros métodos de pago, control fiscal y devolución parcial física quedan como módulos sucesivos.
 
 Este documento es un checkpoint, no un monitor de disponibilidad ni una autorización de lanzamiento.
+
+## Confirmación posterior del checkpoint
+- El commit de conciliación `998b736ce82fc8dbed3f1b36fe585916b112d2a8` quedó verificado en GitHub, cuatro commits por delante de main. No había resultados de Actions ni checks para dicho commit; no se confunde la prueba local con CI remota.
+- Railway también tiene el entorno `Postgre SQL`, con catalog-api, storefront, control-center (fuente main), Postgres 18 y bases temporales de pruebas anteriores. Es un candidato para revisar staging existente antes de crear recursos nuevos, **no** evidencia de que actualmente sea desechable o esté aislado de datos reales. No conectar, redeplegar, migrar ni escribir en estas bases hasta verificar sus referencias y alcance. No se modificó el entorno durante esta revisión.
