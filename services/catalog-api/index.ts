@@ -4,6 +4,7 @@ import { handleHeavyOrderQuote } from "./heavy-order-quote-routes";
 import { handleCredit as handleInternalCredit } from "./credit-internal-routes";
 import { ensureIntegrationMatrixSchema, handleIntegrationMatrix } from "./integration-matrix";
 import { SQL } from "bun";
+import { readConnection, startupBudget, probeDatabase, sharedProbe, waitForDatabase, safeDbCode } from "./startup-readiness";
 import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
 import { ensureCheckoutSchema, handleCheckout } from "./checkout";
@@ -37,16 +38,13 @@ import { ensureInternalOpsSchema, handleInternal } from "./internal-routes";
 import { handleInternalCatalog } from "./catalog-internal";
 import { ensureVendorPortalSchema, handleVendorPortal } from "./vendor-portal";
 
-const db = new SQL({
-  hostname: Bun.env.PGHOST!,
-  port: Number(Bun.env.PGPORT || 5432),
-  username: Bun.env.PGUSER!,
-  password: Bun.env.PGPASSWORD!,
-  database: Bun.env.PGDATABASE!,
-  tls: false,
-  max: 5
-});
+const config=readConnection(Bun.env);
+const budget=startupBudget(Bun.env);
+const db = new SQL({...config,adapter:"postgres",max:5});
+let startupState:"waiting"|"initializing"|"ready"|"failed"="waiting";
+const healthProbe=sharedProbe(()=>probeDatabase(config,2000));
 
+async function initializeSchema(){
 await db`
 CREATE TABLE IF NOT EXISTS locations (
   id BIGSERIAL PRIMARY KEY,
@@ -200,6 +198,8 @@ await ensureInternalOpsSchema(db);
 await ensureVendorPortalSchema(db);
 await ensureCatalogPhotos(db);
 
+}
+
 const json = (body: unknown, status = 200) =>
   Response.json(body, {
     status,
@@ -214,15 +214,20 @@ const clean = (value: unknown, max: number) =>
 
 const eventNames = new Set(["page_view","cta_click","intent_submit","add_to_cart","checkout_start"]);
 
-Bun.serve({
+const server=Bun.serve({
   port: Number(Bun.env.PORT || 3000),
   async fetch(req) {
     const url = new URL(req.url);
 
-    if (url.pathname === "/health") {
-      const result = await db`SELECT NOW() AS db_time`;
-      return json({ ok: true, service: "MR עדולם Catalog API", database: "connected", dbTime: result[0].db_time });
+    if(url.pathname==="/live") return json({ok:true,service:"MR עדולם Catalog API"});
+    if (url.pathname === "/health" || url.pathname === "/ready") {
+      if(startupState!=="ready")return json({ok:false,service:"MR עדולם Catalog API",database:"unavailable",startup:startupState},503);
+      try{
+        const dbTime=await healthProbe();
+        return json({ ok: true, service: "MR עדולם Catalog API", database: "connected", dbTime });
+      }catch{return json({ok:false,service:"MR עדולם Catalog API",database:"unavailable"},503);}
     }
+    if(startupState!=="ready")return json({error:"service_not_ready"},503);
 
     const creditResponse = await handleCredit(req, url);
     if (creditResponse) return creditResponse;
@@ -503,3 +508,20 @@ Bun.serve({
     });
   }
 });
+
+
+// Start HTTP first: Railway's existing /health cannot pass before schema initialization.
+// Retry only the read-only startup probe. Schema statements execute once, never blindly retried.
+try{
+  await waitForDatabase(ms=>probeDatabase(config,ms),{budgetMs:budget,onRetry:(code,attempt)=>console.warn("catalog_db_wait",JSON.stringify({code,attempt}))});
+  startupState="initializing";
+  await initializeSchema();
+  startupState="ready";
+  console.info("catalog_startup_ready");
+}catch(error){
+  startupState="failed";
+  console.error("catalog_startup_failed",JSON.stringify({code:safeDbCode(error)}));
+  server.stop(true);
+  try{await db.close({timeout:0})}catch{}
+  process.exit(1);
+}

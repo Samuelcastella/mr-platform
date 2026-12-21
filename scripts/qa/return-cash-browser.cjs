@@ -7,6 +7,7 @@ const {chromium}=require('playwright');
   for(const width of [320,390,1280]){
    const p=await b.newPage({viewport:{width,height:844}});
    let ref=JSON.parse(process.env.MR_BROWSER_REF);
+   await p.route("**/*",route=>{const url=new URL(route.request().url());return url.origin==="http://127.0.0.1:37892"?route.continue():route.abort()});
    await p.addInitScript(r=>{if(!localStorage.mrOrderRefs)localStorage.mrOrderRefs=JSON.stringify([r])},ref);
    await p.goto('http://127.0.0.1:37892/#/orders');
    await p.getByText(/Pago: Efectivo · Reembolsado/).waitFor();

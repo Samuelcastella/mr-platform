@@ -1,0 +1,58 @@
+name: MR isolated review
+on:
+  push:
+    branches: ['review/**']
+  pull_request:
+
+permissions:
+  contents: read
+concurrency:
+  group: mr-isolated-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mr-review-pg18:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: mr_demo
+          POSTGRES_PASSWORD: mr_ci_fixture_only
+          POSTGRES_DB: mr_retiro_demo
+        ports:
+          - 55678:5432
+        options: >-
+          --health-cmd "pg_isready -U mr_demo -d mr_retiro_demo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '55678'
+      PGUSER: mr_demo
+      PGPASSWORD: mr_ci_fixture_only
+      PGDATABASE: mr_retiro_demo
+      API_BASE_URL: http://127.0.0.1:37891
+      PORT: '37891'
+      INTERNAL_API_TOKEN: mr_ci_fixture_only_internal
+      ALLOW_DESTRUCTIVE_TEST_DB: 'true'
+      ORDER_RESERVATION_TTL_MINUTES: '30'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated QA browser
+        run: |
+          npm install --prefix /tmp/mr-qa-browser --no-audit --no-fund --no-save playwright@1.62.1
+          /tmp/mr-qa-browser/node_modules/.bin/playwright install --with-deps chromium
+          echo 'NODE_PATH=/tmp/mr-qa-browser/node_modules' >> "$GITHUB_ENV"
+      - name: Startup, orders, checkout, fulfillment, returns, cash reconciliation and browser
+        run: bash scripts/qa/run-review-regression.sh
