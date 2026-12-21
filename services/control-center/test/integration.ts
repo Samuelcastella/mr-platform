@@ -493,6 +493,79 @@ try {
   ok(closeReturn.headers.get("location")?.includes("n=action"),"control center completa gestión física");
   const history=await jsonApi("/v1/orders/"+retOrder.id+"/returns?token="+returnToken);
   ok(history.body.returns?.[0]?.status==="COMPLETED"&&history.body.returns?.[0]?.resolutionStatus==="PENDING_HANDOFF","cliente ve cierre físico y resolución económica pendiente");
+  // M09-M03 cash return: actual checkout, pickup, receipt and reconciliation, no provider disbursement.
+  const [cashProduct]=await db`INSERT INTO products(name,slug,category,brand,status,default_condition) VALUES('Jean DEMO efectivo',${"demo-cash-"+crypto.randomUUID()},'Pantalones','DEMO','active','second_hand') RETURNING id`;
+  const [cashVariant]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${cashProduct.id},${"DEMO-CASH-"+crypto.randomUUID()},'10','Negro',30,'HNL',TRUE) RETURNING id`;
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${cashVariant.id},${purchaseLocationId},2,0)`;
+  const publicPost=async(path:string,body:any)=>jsonApi(path,{method:"POST",headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID()},body:JSON.stringify(body)});
+  const adminPost=async(path:string,body:any,method="POST")=>jsonApi(path,{method,headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID(),"x-internal-key":serviceKey},body:JSON.stringify(body)});
+  const cashOrder=(await publicPost("/v1/orders",{locationId:purchaseLocationId,channel:"WEB",customer:{name:"DEMO",phone:"5555-3333"},items:[{variantId:Number(cashVariant.id),quantity:2}]})).body.order;
+  const cashFul=(await publicPost("/v1/fulfillments",{orderId:cashOrder.id,orderToken:cashOrder.token,type:"STORE_PICKUP"})).body.fulfillment;
+  const cashCheckout=(await publicPost("/v1/checkouts",{orderId:cashOrder.id,orderToken:cashOrder.token,paymentMethod:"CASH"})).body.checkout;
+  ok(cashCheckout.amountMinor===6000&&cashCheckout.payment.status==="PENDING","pedido real de prueba L60: cobro pendiente");
+  for(const status of ["PREPARING","READY","DELIVERED"]){
+    const step=await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status},"PATCH");
+    ok(step.response.status===200,"retiro DEMO "+status);
+  }
+  const cashReturn=async(disposition:string)=>{
+    const made=await publicPost("/v1/orders/"+cashOrder.id+"/returns",{orderToken:cashOrder.token,requestedResolution:"REFUND",reasonCode:"FIT",items:[{orderItemId:cashOrder.items[0].id,quantity:1}]});
+    ok(made.response.status===201,"solicitud de una unidad");
+    const id=made.body.returnCase.id;
+    const d="/v1/internal/returns/"+id;
+    for(const [step,body] of [["approve",{}],["receive",{locationId:purchaseLocationId}]] as const)ok((await adminPost(d+"/"+step,body)).response.ok,"devolución "+step);
+    const line=(await jsonApi(d,{headers:{"x-internal-key":serviceKey}})).body.returnCase.items[0];
+    ok((await adminPost(d+"/inspect",{items:[{returnItemId:line.id,dispositions:[{disposition,quantity:1}]}]})).response.status===201,"inspección "+disposition);
+    ok((await adminPost(d+"/complete",{})).response.status===200,"cierre físico separado de efectivo");
+    return id;
+  };
+  const firstCashReturn=await cashReturn("RESTOCK");
+  const fPath="/v1/internal/returns/"+firstCashReturn+"/cash-receipt",fUi="/returns/"+firstCashReturn;
+  const staffRead=async(path:string)=>jsonApi(path,{headers:{cookie:cookies}});
+  const directStaff=async(path:string,body:any,key:string)=>jsonApi(path,{method:"POST",headers:{cookie:cookies,"content-type":"application/json","x-csrf-token":csrf,"idempotency-key":key},body:JSON.stringify(body)});
+  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Tegucigalpa",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const ref="DEMO-RC-"+crypto.randomUUID(),ev={amountMinor:3000,receiptReference:ref,disbursedOn:today,disbursed:true};
+  const unpaid=await staffRead(fPath);
+  ok(!unpaid.body.eligible&&unpaid.body.reason==="payment_not_paid","no se presenta reembolso de efectivo no cobrado");
+  ok((await directStaff(fPath,ev,"demo-unpaid-key")).response.status===409,"no permite constancia antes del pago");
+  ok((await adminPost(fPath,ev)).response.status===403,"credencial de servicio no puede registrar efectivo");
+  // Confirmación del cobro y cambio de precio actual: el reembolso sigue usando L30 histórico.
+  ok((await adminPost("/v1/internal/payments/"+cashCheckout.payment.id+"/status",{status:"PAID",reason:"cash test"},"PATCH")).response.status===200,"cobro L60 confirmado");
+  await db`UPDATE product_variants SET price=80 WHERE id=${cashVariant.id}`;
+  const quote=await staffRead(fPath);
+  ok(quote.body.eligible&&quote.body.quote.amountMinor===3000&&quote.body.quote.collectedMinor===6000,"importe histórico L30, nunca precio actual L80");
+  ok((await directStaff(fPath,{...ev,amountMinor:3100},"demo-bad-amount")).response.status===409,"importe alterado rechazado");
+  ok((await directStaff(fPath,{...ev,disbursedOn:"2099-01-01"},"demo-future-date")).response.status===400,"fecha futura rechazada");
+  const cashHtml=await (await fetch(centerBase+fUi,{headers:{cookie:cookies}})).text();
+  ok(cashHtml.includes("Registrar constancia de reembolso")&&cashHtml.includes("L 30.00"),"Control Center muestra importe y confirmación explícita");
+  const postReceipt=async(id:number,values:Record<string,string>)=>fetch(centerBase+"/returns/"+id+"/cash-receipt",{method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,...values}),redirect:"manual"});
+  const form={confirmed:"yes",amountMinor:"3000",receiptReference:ref,disbursedOn:today};
+  ok((await postReceipt(firstCashReturn,{...form,confirmed:"no"})).headers.get("location")?.includes("n=error"),"sin confirmación de desembolso no registra");
+  const [stockBeforeCash]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${cashVariant.id} AND location_id=${purchaseLocationId}`;
+  const retries=await Promise.all([postReceipt(firstCashReturn,form),postReceipt(firstCashReturn,form)]);
+  ok(retries.every(r=>r.headers.get("location")?.includes("n=action")),"doble envío devuelve la misma constancia");
+  const [oneReceipt]=await db`SELECT count(*)::int n,sum(amount_minor)::int amount FROM return_cash_receipts WHERE payment_id=${cashCheckout.payment.id}`;
+  const [partialPayment]=await db`SELECT status,amount_minor FROM payments WHERE id=${cashCheckout.payment.id}`;
+  const [stockAfterCash]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${cashVariant.id} AND location_id=${purchaseLocationId}`;
+  ok(oneReceipt.n===1&&oneReceipt.amount===3000&&partialPayment.status==="PARTIALLY_REFUNDED"&&Number(partialPayment.amount_minor)===6000,"una constancia de L30 y cobro original L60 intacto");
+  ok(JSON.stringify(stockBeforeCash)===JSON.stringify(stockAfterCash),"el registro financiero nunca mueve stock");
+  const partialSummary=await staffRead(fPath);
+  ok(partialSummary.body.paymentSummary?.retainedMinor===3000&&partialSummary.body.paymentSummary?.refundedMinor===3000,"resumen financiero: efectivo neto L30, no margen");
+  ok((await postReceipt(firstCashReturn,{...form,amountMinor:"2900"})).headers.get("location")?.includes("n=error"),"reintento con importe distinto rechazado");
+  const customerHistory=await jsonApi("/v1/orders/"+cashOrder.id+"/returns?token="+cashOrder.token);
+  const firstHistory=customerHistory.body.returns.find((c:any)=>c.id===firstCashReturn);
+  ok(firstHistory.resolutionStatus==="RESOLVED"&&firstHistory.cashReceipt.amountMinor===3000&&firstHistory.cashReceipt.method==="CASH"&&firstHistory.cashReceipt.items[0].amountMinor===3000&&!JSON.stringify(firstHistory).includes(ref.toUpperCase()),"cliente ve importe por artículo y método sin comprobante interno");
+  const secondCashReturn=await cashReturn("DAMAGED");
+  ok((await postReceipt(secondCashReturn,form)).headers.get("location")?.includes("n=error"),"referencia de recibo duplicada no se acepta en otra devolución");
+  ok((await postReceipt(secondCashReturn,{...form,receiptReference:"DEMO-RC-"+crypto.randomUUID()})).headers.get("location")?.includes("n=action"),"segundo desembolso distinto devuelve saldo restante");
+  const [fullPayment]=await db`SELECT status,amount_minor FROM payments WHERE id=${cashCheckout.payment.id}`;
+  const [finalCashStock]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${cashVariant.id} AND location_id=${purchaseLocationId}`;
+  const [fullReceipts]=await db`SELECT count(*)::int n,sum(amount_minor)::int amount FROM return_cash_receipts WHERE payment_id=${cashCheckout.payment.id}`;
+  ok(fullPayment.status==="REFUNDED"&&Number(fullPayment.amount_minor)===6000&&fullReceipts.n===2&&fullReceipts.amount===6000,"reembolso acumulado L60 exacto; pago histórico intacto");
+  ok(Number(finalCashStock.quantity)===1&&Number(finalCashStock.reserved)===0,"prenda dañada no se reincorpora aunque se reembolse");
+  const fullSummary=await staffRead(fPath);
+  ok(fullSummary.body.paymentSummary?.retainedMinor===0&&fullSummary.body.paymentSummary?.refundedMinor===6000,"saldo neto final cero calculado del ledger");
+  const [auditCash]=await db`SELECT count(*)::int n FROM audit_events WHERE action='return.cash_receipt_recorded'`;
+  ok(auditCash.n===2,"dos registros financieros con auditoría de operador");
   const logout = await fetch(centerBase + "/logout", {
     method: "POST",
     redirect: "manual",

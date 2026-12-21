@@ -296,6 +296,13 @@ const run = code => vm.runInContext(code, context);
   assert.match(run("returnView('88')"),/Reanudar solicitud/);
   assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión|demo-key/);
   run("sessionStorage.removeItem(attemptReturnKey(88))");
+  run(`returnPage.returns=[{returnNumber:'RET-DEMO',status:'COMPLETED',requestedResolution:'REFUND',resolutionStatus:'RESOLVED',items:[{orderItemId:7,quantityRequested:1,sku:'DEMO-A',productName:'Prenda DEMO'}],cashReceipt:{amountMinor:3000,currency:'HNL',method:'CASH',disbursedOn:'2026-12-20',items:[{orderItemId:7,quantity:1,amountMinor:3000}],receiptReference:'NO-PUBLICAR'}}]`);
+  assert.match(run("returnView('88')"),/Reembolso registrado en efectivo/);
+  assert.match(run("returnView('88')"),/Reembolso registrado L\s30/);
+  assert.doesNotMatch(run("returnView('88')"),/NO-PUBLICAR/);
+  run('returnPage.returns[0].cashReceipt=null;returnPage.returns[0].resolutionStatus="PENDING_HANDOFF"');
+  assert.match(run("returnView('88')"),/Resolución económica pendiente/);
+  assert.doesNotMatch(run("returnView('88')"),/Reembolso registrado en efectivo/);
   console.log('Returns design checks: exact line, remaining quantity, pending resolution, rejection, and resume.');
 
   // Journey: scroll updates, no film requests, teardown removes pending work.

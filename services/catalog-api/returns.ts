@@ -342,8 +342,14 @@ async function loadCustomerReturnCases(db: DB, orderId: number, caseId: number|n
     list.push({orderItemId:Number(item.order_item_id),sku:item.sku_snapshot,productName:item.product_name_snapshot,quantityRequested:Number(item.quantity_requested),quantityReceived:Number(item.quantity_received)});
     byCase.set(id,list);
   }
+  const receiptRows=ids.length?await db`
+    SELECT return_case_id,amount_minor,currency,disbursed_on::text disbursed_on,recorded_at,item_amounts
+    FROM return_cash_receipts WHERE return_case_id IN (
+      SELECT value::bigint FROM jsonb_array_elements_text(${JSON.stringify(ids)}::text::jsonb)
+    )`:[];
+  const paidByCase=new Map<number,any>(receiptRows.map((r:any)=>[Number(r.return_case_id),{amountMinor:Number(r.amount_minor),currency:r.currency,method:"CASH",disbursedOn:r.disbursed_on,recordedAt:r.recorded_at,items:typeof r.item_amounts==="string"?JSON.parse(r.item_amounts):r.item_amounts}]));
   return {
-    returns:rows.slice(0,50).map((r:any)=>({id:Number(r.id),returnNumber:r.return_number,status:r.status,requestedResolution:r.requested_resolution,resolutionStatus:r.resolution_status,requestedAt:r.requested_at,updatedAt:r.updated_at,items:byCase.get(Number(r.id))||[]})),
+    returns:rows.slice(0,50).map((r:any)=>({id:Number(r.id),returnNumber:r.return_number,status:r.status,requestedResolution:r.requested_resolution,resolutionStatus:r.resolution_status,requestedAt:r.requested_at,updatedAt:r.updated_at,items:byCase.get(Number(r.id))||[],cashReceipt:paidByCase.get(Number(r.id))||null})),
     hasMore:rows.length>50
   };
 }

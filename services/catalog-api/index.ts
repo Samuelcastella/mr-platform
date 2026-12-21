@@ -15,6 +15,7 @@ import { ensureAuthSchema, handleAuth } from "./auth";
 import { ensureCustomersSchema, handleCustomers } from "./customers";
 import { ensureProcurementSchema, handleProcurement } from "./procurement";
 import { ensureReturnsSchema, handleReturns } from "./returns";
+import { ensureReturnCashSchema, handleReturnCash } from "./return-cash-reconciliation";
 import { ensureInventoryAdjustmentsSchema, handleInventoryAdjustments } from "./inventory-adjustments";
 import { ensureHealthDeskSchema, handleHealthDesk } from "./health-desk";
 import { ensureSellerFoundationSchema, handleSellerFoundation } from "./seller-foundation";
@@ -180,6 +181,7 @@ await ensureGatewayStatusObservationSchema(db);
 await ensureCustomersSchema(db);
 await ensureProcurementSchema(db);
 await ensureReturnsSchema(db);
+await ensureReturnCashSchema(db);
 await ensureInventoryAdjustmentsSchema(db);
 await ensureHealthDeskSchema(db);
 await ensureSellerFoundationSchema(db);
@@ -239,6 +241,8 @@ Bun.serve({
     const procurementResponse = await handleProcurement(req, url, db);
     if (procurementResponse) return procurementResponse;
 
+    const returnCashResponse=await handleReturnCash(req,url,db);
+    if(returnCashResponse)return returnCashResponse;
     const returnsResponse = await handleReturns(req, url, db);
     if (returnsResponse) return returnsResponse;
 

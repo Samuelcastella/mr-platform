@@ -651,7 +651,14 @@ function attemptReturnKey(id){return 'mrReturnAttemptV1:'+id}
 function savedReturnAttempt(id){try{return JSON.parse(sessionStorage.getItem(attemptReturnKey(id))||'null')}catch{return null}}
 function returnRouteActive(id){return location.hash==='#/returns/'+id}
 function returnCaseCard(c){
- return '<article class="panel order-card"><div class="row"><h3>'+escapeHTML(c.returnNumber)+'</h3><span class="badge">'+knownLabel(RETURN_LABELS,c.status)+'</span></div><ul>'+((Array.isArray(c.items)?c.items:[]).map(i=>'<li>'+escapeHTML(i.productName)+' · '+escapeHTML(i.sku)+' × '+escapeHTML(i.quantityRequested)+'</li>').join(''))+'</ul><p>'+knownLabel(RETURN_RESOLUTION,c.requestedResolution)+'</p><p>'+knownLabel(RETURN_RESULT,c.resolutionStatus)+'</p></article>';
+ const receipt=c.cashReceipt;
+ const valid=receipt&&receipt.method==='CASH'&&receipt.currency==='HNL'&&Number.isSafeInteger(receipt.amountMinor)&&receipt.amountMinor>0&&Array.isArray(receipt.items);
+ const amounts=valid?new Map(receipt.items.map(i=>[Number(i.orderItemId),i.amountMinor])):new Map();
+ return '<article class="panel order-card"><div class="row"><h3>'+escapeHTML(c.returnNumber)+'</h3><span class="badge">'+knownLabel(RETURN_LABELS,c.status)+'</span></div><ul>'+((Array.isArray(c.items)?c.items:[]).map(i=>{
+  const amount=amounts.get(Number(i.orderItemId));
+  return '<li>'+escapeHTML(i.productName)+' · '+escapeHTML(i.sku)+' × '+escapeHTML(i.quantityRequested)+(Number.isSafeInteger(amount)&&amount>0?' · Reembolso registrado '+money(amount/100,'HNL'):'')+'</li>';
+ }).join(''))+'</ul><p>'+knownLabel(RETURN_RESOLUTION,c.requestedResolution)+'</p>'+
+ (valid?'<div class="summary"><div class="row"><b>Reembolso registrado en efectivo</b><b>'+money(receipt.amountMinor/100,'HNL')+'</b></div><p>Fecha informada de entrega del dinero: '+escapeHTML(receipt.disbursedOn)+'</p></div>':'<p>'+knownLabel(RETURN_RESULT,c.resolutionStatus)+'</p>')+'</article>';
 }
 function returnRemaining(order,cases){
  const used=new Map();

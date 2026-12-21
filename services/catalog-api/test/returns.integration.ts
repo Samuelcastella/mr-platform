@@ -244,6 +244,8 @@ const scopedQueue=await api("/v1/internal/returns",{headers:staffHeaders(receive
 ok(scopedQueue.response.status===200&&JSON.stringify(scopedQueue.body).includes(publicCase.returnNumber),"inventory operator sees scoped return queue");
 const otherQueue=await api("/v1/internal/returns",{headers:staffHeaders(wrongReceiver.session)});
 ok(otherQueue.response.status===200&&!JSON.stringify(otherQueue.body).includes(publicCase.returnNumber),"other location cannot see customer return in queue");
+const restrictedFinance=await api("/v1/internal/returns/"+publicCase.id+"/cash-receipt",{headers:staffHeaders(manager.session)});
+ok(restrictedFinance.response.status===403,"manager sin payments.refund no accede conciliación financiera");
 const customerApprove=await api("/v1/internal/returns/"+publicCase.id+"/approve",{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
 ok(customerApprove.response.status!==200,"customer cannot approve");
 const staffApprove=await api("/v1/internal/returns/"+publicCase.id+"/approve",{method:"POST",headers:staffHeaders(manager.session),body:"{}"});

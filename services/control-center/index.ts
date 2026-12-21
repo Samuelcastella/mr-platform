@@ -1588,6 +1588,22 @@ const RETURN_DESTINATIONS:Record<string,string>={RESTOCK:"Apto para venta",DAMAG
 function returnStateLabel(x:any){return Object.hasOwn(RETURN_STATE_ES,x)?RETURN_STATE_ES[x]:String(x||"Por consultar")}
 function returnResolutionLabel(x:any){return Object.hasOwn(RETURN_RESOLUTION_ES,x)?RETURN_RESOLUTION_ES[x]:String(x||"Por consultar")}
 function returnReasonLabel(x:any){return Object.hasOwn(RETURN_REASON_ES,x)?RETURN_REASON_ES[x]:String(x||"Por consultar")}
+const CASH_RECEIPT_REASONS:Record<string,string>={
+ cash_payment_missing:"No hay un pago vinculado.",return_not_ready:"La gestión física debe finalizar antes de la conciliación.",unsupported_payment:"La operación requiere otro flujo financiero.",payment_not_paid:"El cobro original aún no está confirmado.",payment_evidence_missing:"Falta constancia histórica del cobro confirmado.",allocation_review_required:"Los importes, impuestos, descuentos o envío necesitan revisión manual.",payment_reconciliation_required:"El historial de reintegros necesita conciliación.",refund_balance_exceeded:"El importe excede el saldo cobrado.",refund_quantity_exceeded:"La cantidad ya tiene un reintegro asociado."
+};
+async function returnCashPanel(session:Session,id:number,csrfHtml:string){
+ const result=await api("/v1/internal/returns/"+id+"/cash-receipt",{cookieHeader:session.cookieHeader});
+ if(!result.response?.ok)return '<div class="panel"><h2>Conciliación financiera</h2><p>No se pudo verificar la información financiera autorizada.</p></div>';
+ const r=result.body?.receipt,q=result.body?.quote;
+ if(r){
+  const summary=result.body?.paymentSummary;
+  return '<div class="panel"><h2>Constancia de reembolso en efectivo</h2><p><b>'+esc(hnlMinor(r.amountMinor,r.currency))+'</b> · Efectivo · Fecha de entrega informada: '+esc(r.disbursedOn)+'</p><p>Referencia del recibo: '+esc(r.receiptReference)+'</p>'+
+  (summary?'<p>Cobro original: '+esc(hnlMinor(summary.collectedMinor,summary.currency))+' · Total reintegrado: '+esc(hnlMinor(summary.refundedMinor,summary.currency))+' · Efectivo neto retenido: '+esc(hnlMinor(summary.retainedMinor,summary.currency))+'</p>':'<p>Saldo acumulado por verificar.</p>')+
+  '<p>El efectivo neto no es utilidad. Margen por calcular con costo histórico y gastos.</p><p>Constancia registrada. No se altera el inventario en esta operación.</p></div>';
+ }
+ if(!result.body?.eligible||!q)return '<div class="panel"><h2>Conciliación financiera pendiente</h2><p>'+esc(CASH_RECEIPT_REASONS[result.body?.reason]||"Se requiere revisión antes de registrar el reembolso.")+'</p></div>';
+ return '<div class="panel"><h2>Constancia de reembolso en efectivo</h2><p>Cobro original: '+esc(hnlMinor(q.collectedMinor,q.currency))+' · Reembolsos registrados: '+esc(hnlMinor(q.recordedMinor,q.currency))+'</p><p>Importe histórico a conciliar: <b>'+esc(hnlMinor(q.amountMinor,q.currency))+'</b></p><p>Esta acción no envía dinero ni aprueba una solicitud automáticamente. Registra solo el efectivo ya entregado al cliente por el operador autorizado.</p><form method="post" action="/returns/'+id+'/cash-receipt">'+csrfHtml+'<input type="hidden" name="amountMinor" value="'+Number(q.amountMinor)+'"><label>Referencia única del recibo (no datos bancarios)<input name="receiptReference" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,79}" required></label><label>Fecha efectiva de entrega del dinero (Honduras)<input name="disbursedOn" type="date" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que verifiqué el desembolso completo de '+esc(hnlMinor(q.amountMinor,q.currency))+' en efectivo y tengo el comprobante</label><button>Registrar constancia de reembolso</button></form></div>';
+}
 async function returnDetailPage(url:URL,session:Session,id:number){
  const response=await api("/v1/internal/returns/"+id,{cookieHeader:session.cookieHeader});
  const r=response.body?.returnCase;
@@ -1609,7 +1625,8 @@ async function returnDetailPage(url:URL,session:Session,id:number){
   controls='<div class="panel"><h2>Inspección de mercancía</h2><p>Distribuye todas las unidades recibidas entre las cuatro condiciones. Solo las unidades aptas para venta regresarán al inventario disponible; no se debe seleccionar esa opción sin verificar su estado.</p><form method="post" action="'+action("inspect")+'">'+hidden+inputs+'<label><input type="checkbox" name="confirmed" value="yes" required> Inspeccioné físicamente las prendas y confirmé las cantidades</label><button>Registrar inspección</button></form></div>';
  }
  if(r.status==="INSPECTED"&&permissions.has("returns.approve"))controls='<div class="panel"><h2>Cierre físico</h2><p>Completar no marca el reembolso como pagado.</p><form method="post" action="'+action("complete")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que finalizó la gestión física</label><button>Completar gestión física</button></form></div>';
- return shell('<a href="/returns">Volver a devoluciones</a><div class="eyebrow">Posventa</div><h1>'+esc(r.returnNumber)+'</h1>'+opsNotice(url)+'<div class="panel"><p><b>Pedido:</b> '+esc(r.orderNumber)+'</p><p><b>Estado:</b> '+esc(returnStateLabel(r.status))+'</p><p><b>Preferencia del cliente:</b> '+esc(returnResolutionLabel(r.requestedResolution))+'</p><p><b>Motivo:</b> '+esc(returnReasonLabel(r.reasonCode))+'</p><p><b>Nota:</b> '+esc(r.reasonNote||"Sin nota")+'</p><p><b>Resolución económica:</b> '+esc(r.resolutionStatus==="PENDING_HANDOFF"?"Pendiente; no confirma reembolso":r.resolutionStatus==="RESOLVED"?"Registrada; verificar pago por separado":"No requerida")+'</p></div><h2>Artículos de la solicitud</h2>'+listing+controls,session);
+ const finance=r.status==="COMPLETED"&&r.requestedResolution==="REFUND"&&permissions.has("payments.refund")?await returnCashPanel(session,id,hidden):"";
+ return shell('<a href="/returns">Volver a devoluciones</a><div class="eyebrow">Posventa</div><h1>'+esc(r.returnNumber)+'</h1>'+opsNotice(url)+'<div class="panel"><p><b>Pedido:</b> '+esc(r.orderNumber)+'</p><p><b>Estado:</b> '+esc(returnStateLabel(r.status))+'</p><p><b>Preferencia del cliente:</b> '+esc(returnResolutionLabel(r.requestedResolution))+'</p><p><b>Motivo:</b> '+esc(returnReasonLabel(r.reasonCode))+'</p><p><b>Nota:</b> '+esc(r.reasonNote||"Sin nota")+'</p><p><b>Resolución económica:</b> '+esc(r.resolutionStatus==="PENDING_HANDOFF"?"Pendiente; no confirma reembolso":r.resolutionStatus==="RESOLVED"?"Registrada; verificar pago por separado":"No requerida")+'</p></div><h2>Artículos de la solicitud</h2>'+listing+controls+finance,session);
 }
 
 
@@ -3808,6 +3825,17 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       return redirect("/fulfillment?n="+catalogResult(result,"action"));
     }
 
+    const cashReceiptAction=url.pathname.match(/^\/returns\/(\d+)\/cash-receipt$/);
+    if(cashReceiptAction&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const id=Number(cashReceiptAction[1]),dest="/returns/"+id;
+      if(fd.get("confirmed")!=="yes")return redirect(dest+"?n=error");
+      const amount=Number(fd.get("amountMinor"));
+      if(!Number.isSafeInteger(amount)||amount<=0)return redirect(dest+"?n=error");
+      const result=await api("/v1/internal/returns/"+id+"/cash-receipt",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:"cc-cash-receipt-"+id,body:{amountMinor:amount,receiptReference:String(fd.get("receiptReference")||"").trim(),disbursedOn:String(fd.get("disbursedOn")||""),disbursed:true}});
+      return redirect(dest+"?n="+catalogResult(result,"action"));
+    }
     const returnAction=url.pathname.match(/^\/returns\/(\d+)\/(approve|reject|receive|inspect|complete)$/);
     if(returnAction&&req.method==="POST"){
       const fd=await req.formData();
