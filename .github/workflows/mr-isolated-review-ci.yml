@@ -56,3 +56,7 @@ jobs:
           echo 'NODE_PATH=/tmp/mr-qa-browser/node_modules' >> "$GITHUB_ENV"
       - name: Startup, orders, checkout, fulfillment, returns, cash reconciliation and browser
         run: bash scripts/qa/run-review-regression.sh
+      - name: Upgrade compatibility from deployed API SHA (PHONE and WEB)
+        env:
+          PGDATABASE: mr_upgrade_demo
+        run: bash scripts/qa/run-phone-web-upgrade.sh
