@@ -1,7 +1,7 @@
 name: MR isolated review
 on:
   push:
-    branches: ['review/**']
+    branches: ['review/**', 'main']
   pull_request:
 
 permissions:
@@ -13,7 +13,7 @@ concurrency:
 jobs:
   mr-review-pg18:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18
@@ -65,3 +65,7 @@ jobs:
           PGDATABASE: mr_browser_demo
           MR_QA_BROWSER: webkit
         run: bun --no-env-file run scripts/qa/photo-checkout-local.ts
+      - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
+        env:
+          PGDATABASE: mr_paid_upgrade_demo
+        run: bash scripts/qa/run-paid-order-upgrade.sh
