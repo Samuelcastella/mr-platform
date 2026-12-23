@@ -1,11 +1,11 @@
 const assert=require("node:assert/strict");
 const {chromium,webkit}=require("playwright");
-const origin="http://127.0.0.1:3023";
+const origin="https://127.0.0.1:3024";
 (async()=>{
  const kind=process.env.MR_QA_BROWSER||"webkit";
  const browser=await (kind==="chromium"?chromium:webkit).launch({headless:true,...(kind==="chromium"&&process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
  try{
-  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,ignoreHTTPSErrors:true});
   const page=await ctx.newPage();
   await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
   await page.goto(origin+"/login");
@@ -13,6 +13,8 @@ const origin="http://127.0.0.1:3023";
   await page.locator("[name=password]").fill(process.env.MR_QA_PHONE_PASSWORD);
   await page.locator("form[action='/login'] button").click();
   await page.waitForURL(origin+"/");
+  const cookies=await ctx.cookies(origin);
+  assert.ok(cookies.some(c=>c.name==="mrstaff"&&c.secure&&c.httpOnly),"Secure session cookie");
   await page.goto(origin+"/orders");
   await page.getByRole("link",{name:"Registrar pedido por teléfono"}).click();
   await page.getByLabel("Ubicación").selectOption(process.env.MR_QA_PHONE_LOC);
@@ -37,6 +39,11 @@ const origin="http://127.0.0.1:3023";
   assert.match(await page.locator("main").innerText(),/PENDING_CONFIRMATION/);
   await page.reload();
   assert.match(await page.locator("main").innerText(),/35\.00/);
+  await page.getByLabel("El cliente confirmó el pedido.").check();
+  await page.getByRole("button",{name:"Confirmar pedido",exact:true}).click();
+  await page.getByText("Cliente confirmó",{exact:false}).first().waitFor();
+  assert.match(await page.locator("main").innerText(),/no vence automáticamente/);
+  assert.equal(await page.getByRole("button",{name:"Cancelar y liberar reserva"}).count(),0);
   console.log(kind+": registro telefónico real, revisión, recibo recargable; 320/390/1280 sin desbordamiento.");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

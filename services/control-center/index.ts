@@ -188,7 +188,7 @@ h1,h2,h3{font-family:Georgia,serif;font-weight:400}.eyebrow{font-size:10px;lette
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric,.panel{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
 .metric span{display:block;color:var(--muted);font-size:12px}.metric b{display:block;font:400 28px Georgia,serif;margin-top:8px}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0}.toolbar input,.toolbar select,input,select,textarea{border:1px solid #d8cfc2;border-radius:11px;padding:10px 11px;background:white;color:var(--ink)}
-.phone-form.toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0}.phone-form label{min-width:0;font-size:14px;line-height:20px}.phone-form input:not([type=hidden]),.phone-form select{min-width:0;width:100%;font-size:16px;line-height:24px}.phone-form button{justify-self:start;font-size:16px;line-height:24px;font-weight:600;padding:8px 12px}.toolbar input{min-width:240px}.queue{display:grid;gap:10px}.item{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
+.phone-form.toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0}.phone-form label{min-width:0;font-size:14px;line-height:20px}.phone-form input:not([type=hidden]):not([type=checkbox]),.phone-form select{min-width:0;width:100%;font-size:16px;line-height:24px}.phone-form input[type=checkbox]{width:20px;min-width:20px;height:20px;margin:0}.phone-form button{justify-self:start;font-size:16px;line-height:24px;font-weight:600;padding:8px 12px}.toolbar input{min-width:240px}.queue{display:grid;gap:10px}.item{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
 .item-head{display:flex;justify-content:space-between;gap:18px}.pill{display:inline-flex;padding:5px 9px;border-radius:999px;background:#f1eadf;font-size:11px;font-weight:800}.pill.high{background:#fff0e7;color:#8f3d1c}
 .meta{font-size:12px;color:var(--muted);line-height:1.6}.message{padding:12px 0;line-height:1.6}.actions{display:grid;grid-template-columns:1fr 90px 1fr 1.4fr auto;gap:8px;align-items:end;border-top:1px solid #eee5d9;padding-top:14px;margin-top:10px}
 label{display:grid;gap:5px;font-size:11px;font-weight:800}textarea{min-height:70px;resize:vertical}
@@ -525,13 +525,20 @@ async function reviewPhone(fd:FormData,session:Session){
 }
 
 async function phoneReceipt(id:number,session:Session){
-  const r=await api("/v1/internal/orders/"+id,{cookieHeader:session.cookieHeader});
+  const r=await api("/v1/internal/orders/phone/"+id,{cookieHeader:session.cookieHeader});
   const o=r.response?.ok&&r.body.order;
   if(!o||o.channel!=="PHONE")return html(shell(phoneHeading+'<p>Pedido no disponible.</p>',session),404);
   const lines=(o.items||[]).map((i:any)=>'<p>'+esc(i.productName)+' · '+esc(i.sku)+' · '+esc(i.quantity)+' × '+esc(hnlMinor(i.unitPriceMinor,i.currency))+'</p>').join("");
   const expiry=(o.reservations||[]).filter((v:any)=>v.status==="ACTIVE").map((v:any)=>v.expiresAt).filter(Boolean).sort()[0];
   const deadline=expiry?'<p>Vencimiento de reserva registrada: '+esc(new Date(expiry).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+' (Honduras).</p>':"";
-  return html(shell(phoneHeading+'<section class="panel"><h2>Pedido '+esc(o.orderNumber)+'</h2><p>Estado: '+esc(o.status)+'</p>'+lines+'<h3>'+esc(hnlMinor(o.grandTotalMinor,o.currency))+'</h3>'+deadline+'<p>Este registro no constituye una constancia de pago ni de entrega.</p><a href="/orders/phone?locationId='+Number(o.locationId)+'">Volver a pedidos telefónicos</a></section>',session));
+  const hidden='<input type="hidden" name="csrf" value="'+esc(session.csrf)+'">';
+  const action="/orders/phone/receipt/"+id+"/status";
+  const isExpired=Boolean(expiry&&new Date(expiry).getTime()<=Date.now());
+  const confirm=r.body.canConfirm&&!isExpired?'<section class="panel"><h2>Confirmar acuerdo con el cliente</h2><p>La reserva dejará de vencer automáticamente. No registra pago ni entrega.</p><form method="post" action="'+action+'" class="toolbar phone-form">'+hidden+'<input type="hidden" name="status" value="CONFIRMED"><label><input type="checkbox" name="confirmed" value="yes" required> El cliente confirmó el pedido.</label><button>Confirmar pedido</button></form></section>':"";
+  const cancel=r.body.canCancel?'<section class="panel"><h2>Cancelar reserva</h2><p>Devuelve las piezas al inventario disponible sin registrar devolución de dinero.</p><form method="post" action="'+action+'" class="toolbar phone-form">'+hidden+'<input type="hidden" name="status" value="CANCELLED"><label>Motivo<input name="reason" required maxlength="240"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que el pedido no se concretará.</label><button>Cancelar y liberar reserva</button></form></section>':"";
+  const state:Record<string,string>={PENDING_CONFIRMATION:"Pendiente de confirmación",CONFIRMED:"Cliente confirmó",CANCELLED:"Cancelado",PROCESSING:"En preparación",READY:"Listo",SHIPPED:"Enviado",DELIVERED:"Entregado",COMPLETED:"Completado"};
+  const help=r.body.linkedWorkflow?'<p>Este pedido tiene gestión de pago o entrega asociada. Usa el flujo correspondiente; no se permiten acciones rápidas aquí.</p>':o.status==="CONFIRMED"?'<p>Reserva confirmada; no vence automáticamente. Pago y entrega no se registran aquí.</p>':isExpired?'<p>La reserva venció; no la confirmes. Actualiza para consultar el estado.</p>':o.cancellationReason==="reservation_expired"?'<p>La reserva venció y se liberó.</p>':"";
+  return html(shell(phoneHeading+'<section class="panel"><h2>Pedido '+esc(o.orderNumber)+'</h2><p>Estado: '+esc(state[o.status]||o.status)+' <span class="meta">'+esc(o.status)+'</span></p><p>Cliente: '+esc(o.customer?.name||"Sin nombre")+' · '+esc(o.customer?.phone||"Sin teléfono")+'</p>'+lines+'<h3>'+esc(hnlMinor(o.grandTotalMinor,o.currency))+'</h3>'+deadline+help+'<p>Este registro no constituye una constancia de pago ni de entrega.</p><a href="/orders/phone?locationId='+Number(o.locationId)+'">Volver a pedidos telefónicos</a></section>'+confirm+cancel,session));
 }
 
 async function confirmPhone(fd:FormData,session:Session){
@@ -2869,6 +2876,16 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
 
 
     if(url.pathname==="/orders/phone"&&req.method==="GET")return html(await phonePage(url,session));
+    const phoneStatusMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)\/status$/);
+    if(phoneStatusMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(phoneStatusMatch[1]);
+      const result=await api("/v1/internal/orders/phone/"+id,{method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{status:String(fd.get("status")||""),reason:String(fd.get("reason")||"").trim(),confirmed:true}});
+      if(result.response?.ok||result.body?.error==="reservation_expired")return redirect("/orders/phone/receipt/"+id);
+      return html(shell(phoneHeading+'<section class="panel"><p>No se confirmó el resultado de esta acción. Consulta el estado actual del pedido antes de intentarlo otra vez.</p><a href="/orders/phone/receipt/'+id+'">Consultar pedido</a></section>',session),result.response?.ok?409:result.response?.status||503);
+    }
     const phoneReceiptMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)$/);
     if(phoneReceiptMatch&&req.method==="GET")return phoneReceipt(Number(phoneReceiptMatch[1]),session);
     if((url.pathname==="/orders/phone/review"||url.pathname==="/orders/phone/confirm")&&req.method==="POST"){

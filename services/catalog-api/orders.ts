@@ -233,6 +233,19 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
   }
 
   if (target === "CONFIRMED") {
+    const due = await tx`
+      SELECT id FROM inventory_reservations
+      WHERE order_id = ${orderId} AND status = 'ACTIVE'
+        AND expires_at IS NOT NULL AND expires_at <= clock_timestamp()
+      LIMIT 1`;
+    if (due.length) {
+      // Under the existing order lock, expiry wins even before the sweeper runs.
+      await releaseReservations(tx, orderId, "EXPIRED");
+      await tx`UPDATE orders SET status='CANCELLED', cancellation_reason='reservation_expired', updated_at=NOW() WHERE id=${orderId}`;
+      await tx`INSERT INTO order_status_history(order_id,from_status,to_status,actor,reason)
+        VALUES(${orderId},${current},'CANCELLED','system','reservation_expired')`;
+      return { error: "reservation_expired", status: 409, current: "CANCELLED" };
+    }
     await tx`
       UPDATE inventory_reservations
       SET expires_at = NULL, updated_at = NOW()
@@ -693,6 +706,61 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
       return json({ order, replayed: result.replayed }, response.status);
     }
     return json(result, response.status);
+  }
+
+  const phoneDetail = url.pathname.match(/^\/v1\/internal\/orders\/phone\/(\d+)$/);
+  if (phoneDetail && ["GET", "PATCH"].includes(req.method)) {
+    const orderId = Number(phoneDetail[1]);
+    const locationRows = await db`SELECT location_id FROM orders WHERE id=${orderId} AND channel='PHONE'`;
+    if (!locationRows.length) return json({ error: "not_found" }, 404);
+    const locationId = Number(locationRows[0].location_id);
+    const read = await requireStaffPermission(req, db, "orders.read", { locationId, requireCsrf: req.method === "PATCH" });
+    if (!read.ok) return read.response;
+    const snapshot = async (client: DB, lock = false) => {
+      if (lock) await client`SELECT id FROM orders WHERE id=${orderId} FOR UPDATE`;
+      const [row] = await client`
+        SELECT status, idempotency_key LIKE 'staff-phone:%' AS staff_registered,
+          EXISTS(SELECT 1 FROM checkout_sessions WHERE order_id=${orderId}) OR
+          EXISTS(SELECT 1 FROM payments WHERE order_id=${orderId}) OR
+          EXISTS(SELECT 1 FROM fulfillments WHERE order_id=${orderId}) AS linked,
+          EXISTS(SELECT 1 FROM inventory_reservations WHERE order_id=${orderId} AND status='ACTIVE') AS reserved,
+          EXISTS(SELECT 1 FROM inventory_reservations WHERE order_id=${orderId} AND status='ACTIVE' AND expires_at IS NOT NULL AND expires_at <= clock_timestamp()) AS due
+        FROM orders WHERE id=${orderId} AND channel='PHONE'`;
+      return row;
+    };
+    const detail = async () => {
+      const row = await snapshot(db);
+      const order = await loadOrder(db, orderId);
+      if (!row || !order) return json({ error: "not_found" }, 404);
+      const { token, ...visible } = order;
+      const allowed = row.staff_registered && !row.linked && row.reserved;
+      return json({ order: visible, linkedWorkflow: Boolean(row.linked),
+        canConfirm: Boolean(allowed && !row.due && order.status === "PENDING_CONFIRMATION" && permissionAllowed(read.actor.grants, "orders.confirm", locationId)),
+        canCancel: Boolean(allowed && ["PENDING_CONFIRMATION","CONFIRMED"].includes(order.status) && permissionAllowed(read.actor.grants, "orders.cancel", locationId)) });
+    };
+    if (req.method === "GET") return detail();
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "invalid_json" }, 400); }
+    const target = clean(body?.status, 24).toUpperCase();
+    const reason = clean(body?.reason, 240);
+    if (!["CONFIRMED","CANCELLED"].includes(target) || body?.confirmed !== true || (target === "CANCELLED" && !reason)) {
+      return json({ error: "confirmation_required" }, 400);
+    }
+    if (!permissionAllowed(read.actor.grants, target === "CONFIRMED" ? "orders.confirm" : "orders.cancel", locationId)) return json({ error: "forbidden" }, 403);
+    const result = await db.begin(async (tx: DB) => {
+      const row = await snapshot(tx, true);
+      if (!row?.staff_registered || row.linked) return { error: "linked_or_legacy_order", status: 409 };
+      if (row.status === target) return { ok: true };
+      if (!row.reserved || !["PENDING_CONFIRMATION","CONFIRMED"].includes(row.status)) return { error: "invalid_transition", status: 409 };
+      const transitioned = await transitionOrderInTx(tx, orderId, target, "staff:" + read.actor.userId, reason || "customer_phone_confirmed");
+      if (transitioned.error) return transitioned;
+      await writeAuditEvent(tx, { ...auditActor(read.actor), action: "order.phone_status_changed", resourceType: "Order",
+        resourceId: orderId, locationId, outcome: "SUCCESS", reason: reason || "customer_phone_confirmed",
+        metadata: { fromStatus: transitioned.current, toStatus: transitioned.target } });
+      return { ok: true };
+    });
+    if (result.error) return json(result, result.status || 409);
+    return detail();
   }
 
   const publicOrder = url.pathname.match(/^\/v1\/orders\/(\d+)$/);
