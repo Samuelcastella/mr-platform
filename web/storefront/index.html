@@ -675,15 +675,20 @@ function returnRef(id){return orderRefs().find(x=>String(x.id)===String(id))}
 function attemptReturnKey(id){return 'mrReturnAttemptV1:'+id}
 function savedReturnAttempt(id){try{return JSON.parse(sessionStorage.getItem(attemptReturnKey(id))||'null')}catch{return null}}
 function returnRouteActive(id){return location.hash==='#/returns/'+id}
+function exchangeResult(c){
+ if(['REJECTED','CANCELLED'].includes(c.status))return 'Solicitud cerrada sin sustitución registrada.';
+ if(c.resolutionStatus==='PENDING_HANDOFF')return 'Cambio solicitado · disponibilidad por confirmar. Aún no hay una prenda sustituta confirmada.';
+ return 'Consulta con la tienda para verificar el cambio. No hay sustitución registrada en este historial.';
+}
 function returnCaseCard(c){
- const receipt=c.cashReceipt;
+ const receipt=c.requestedResolution==='REFUND'?c.cashReceipt:null;
  const valid=receipt&&receipt.method==='CASH'&&receipt.currency==='HNL'&&Number.isSafeInteger(receipt.amountMinor)&&receipt.amountMinor>0&&Array.isArray(receipt.items);
  const amounts=valid?new Map(receipt.items.map(i=>[Number(i.orderItemId),i.amountMinor])):new Map();
  return '<article class="panel order-card"><div class="row"><h3>'+escapeHTML(c.returnNumber)+'</h3><span class="badge">'+knownLabel(RETURN_LABELS,c.status)+'</span></div><ul>'+((Array.isArray(c.items)?c.items:[]).map(i=>{
   const amount=amounts.get(Number(i.orderItemId));
   return '<li>'+escapeHTML(i.productName)+' · '+escapeHTML(i.sku)+' × '+escapeHTML(i.quantityRequested)+(Number.isSafeInteger(amount)&&amount>0?' · Reembolso registrado '+money(amount/100,'HNL'):'')+'</li>';
  }).join(''))+'</ul><p>'+knownLabel(RETURN_RESOLUTION,c.requestedResolution)+'</p>'+
- (valid?'<div class="summary"><div class="row"><b>Reembolso registrado en efectivo</b><b>'+money(receipt.amountMinor/100,'HNL')+'</b></div><p>Fecha informada de entrega del dinero: '+escapeHTML(receipt.disbursedOn)+'</p></div>':'<p>'+knownLabel(RETURN_RESULT,c.resolutionStatus)+'</p>')+'</article>';
+ (valid?'<div class="summary"><div class="row"><b>Reembolso registrado en efectivo</b><b>'+money(receipt.amountMinor/100,'HNL')+'</b></div><p>Fecha informada de entrega del dinero: '+escapeHTML(receipt.disbursedOn)+'</p></div>':'<p>'+(c.requestedResolution==='EXCHANGE'?escapeHTML(exchangeResult(c)):knownLabel(RETURN_RESULT,c.resolutionStatus))+'</p>')+'</article>';
 }
 function returnRemaining(order,cases){
  const used=new Map();
@@ -710,7 +715,7 @@ function returnView(id){
    const variant=[i.variant?.size,i.variant?.color].filter(Boolean).join(' · ');
    return '<option value="'+i.id+'" data-max="'+i.remaining+'">'+escapeHTML(i.productName)+(variant?' · '+escapeHTML(variant):'')+' · '+escapeHTML(i.sku)+' ('+i.remaining+' disponibles)</option>';
   }).join('');
-  out+='<form class="panel return-form" onsubmit="submitReturn(event,'+Number(id)+')"><h3>Solicitar revisión de una prenda</h3><p>El equipo revisará la solicitud. No es una devolución aprobada ni un reembolso realizado.</p><div class="form-grid"><div class="field full"><label for="returnItem">Prenda de esta compra</label><select id="returnItem" required onchange="updateReturnQuantity()">'+options+'</select></div><div class="field"><label for="returnQty">Cantidad</label><input id="returnQty" required type="number" inputmode="numeric" min="1" max="'+remaining[0].remaining+'" value="1"></div><div class="field"><label for="returnResolution">Qué prefieres</label><select id="returnResolution" required><option value="">Selecciona</option><option value="EXCHANGE">Cambio</option><option value="REFUND">Reembolso</option></select></div><div class="field full"><label for="returnReason">Motivo</label><select id="returnReason" required><option value="">Selecciona</option>'+Object.entries(RETURN_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><div class="field full"><label for="returnNote">Describe el problema (opcional)</label><textarea id="returnNote" maxlength="1000" rows="3" placeholder="No incluyas contraseñas ni datos bancarios"></textarea></div></div><button class="primary" type="submit">Enviar solicitud de revisión</button></form>';
+  out+='<form class="panel return-form" onsubmit="submitReturn(event,'+Number(id)+')"><h3>Solicitar revisión de una prenda</h3><p>El equipo revisará la solicitud. No es una devolución aprobada, un reembolso realizado ni un cambio confirmado. El cambio depende de verificar disponibilidad.</p><div class="form-grid"><div class="field full"><label for="returnItem">Prenda de esta compra</label><select id="returnItem" required onchange="updateReturnQuantity()">'+options+'</select></div><div class="field"><label for="returnQty">Cantidad</label><input id="returnQty" required type="number" inputmode="numeric" min="1" max="'+remaining[0].remaining+'" value="1"></div><div class="field"><label for="returnResolution">Qué prefieres</label><select id="returnResolution" required><option value="">Selecciona</option><option value="EXCHANGE">Cambio (disponibilidad por confirmar)</option><option value="REFUND">Reembolso</option></select></div><div class="field full"><label for="returnReason">Motivo</label><select id="returnReason" required><option value="">Selecciona</option>'+Object.entries(RETURN_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><div class="field full"><label for="returnNote">Describe el problema (opcional)</label><textarea id="returnNote" maxlength="1000" rows="3" placeholder="No incluyas contraseñas ni datos bancarios"></textarea></div></div><button class="primary" type="submit">Enviar solicitud de revisión</button></form>';
  }else if(!pending)out+='<div class="panel"><p>'+(!eligible?'Puedes solicitar una devolución cuando la compra esté registrada como entregada.':data.hasMore?'Hay más solicitudes de las que se muestran aquí. Pide ayuda para revisar las restantes.':'No quedan piezas disponibles para solicitar otra devolución.')+'</p><a href="#/connect">Pedir ayuda</a></div>';
  out+='<div class="head tracking-head"><h3>Historial de solicitudes</h3><button class="small" onclick="loadReturnPage('+Number(id)+')">Actualizar historial</button></div>';
  return out+(data.returns.length?data.returns.map(returnCaseCard).join(''):'<p>Esta compra todavía no tiene solicitudes.</p>')+'</section>';

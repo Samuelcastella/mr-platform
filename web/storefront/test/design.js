@@ -322,6 +322,12 @@ const run = code => vm.runInContext(code, context);
   run('returnPage.returns[0].cashReceipt=null;returnPage.returns[0].resolutionStatus="PENDING_HANDOFF"');
   assert.match(run("returnView('88')"),/Resolución económica pendiente/);
   assert.doesNotMatch(run("returnView('88')"),/Reembolso registrado en efectivo/);
+  run("returnPage.returns[0].requestedResolution='EXCHANGE';returnPage.returns[0].status='COMPLETED'");
+  assert.match(run("returnView('88')"),/Cambio solicitado · disponibilidad por confirmar/);
+  assert.doesNotMatch(run("returnView('88')"),/Resolución económica pendiente|Reembolso registrado en efectivo/);
+  run("returnPage.returns[0].status='CANCELLED'");
+  assert.match(run("returnView('88')"),/Solicitud cerrada sin sustitución registrada/);
+  assert.doesNotMatch(run("returnCaseCard(returnPage.returns[0])"),/disponibilidad por confirmar|Reembolso registrado/);
   console.log('Returns design checks: exact line, remaining quantity, pending resolution, rejection, and resume.');
 
   // Journey: scroll updates, no film requests, teardown removes pending work.
