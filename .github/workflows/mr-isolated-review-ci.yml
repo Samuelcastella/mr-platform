@@ -52,7 +52,7 @@ jobs:
       - name: Install isolated QA browser
         run: |
           npm install --prefix /tmp/mr-qa-browser --no-audit --no-fund --no-save playwright@1.62.1
-          /tmp/mr-qa-browser/node_modules/.bin/playwright install --with-deps chromium
+          /tmp/mr-qa-browser/node_modules/.bin/playwright install --with-deps chromium webkit
           echo 'NODE_PATH=/tmp/mr-qa-browser/node_modules' >> "$GITHUB_ENV"
       - name: Startup, orders, checkout, fulfillment, returns, cash reconciliation and browser
         run: bash scripts/qa/run-review-regression.sh
@@ -60,3 +60,8 @@ jobs:
         env:
           PGDATABASE: mr_upgrade_demo
         run: bash scripts/qa/run-phone-web-upgrade.sh
+      - name: Mobile WebKit real photos and checkout recovery
+        env:
+          PGDATABASE: mr_browser_demo
+          MR_QA_BROWSER: webkit
+        run: bun --no-env-file run scripts/qa/photo-checkout-local.ts

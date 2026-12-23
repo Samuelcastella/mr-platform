@@ -1,0 +1,11 @@
+# M01/M03 — Fotografías reales y compra desde navegador móvil (QA)
+
+## Criterios de aceptación
+En un entorno aislado con PostgreSQL 18 vacío, registrar dos prendas DEMO mediante el Control Center y su sesión autorizada. Una prenda tiene cuatro PNG sintéticos, diferenciados por bytes y texto alternativo (frente, espalda, etiqueta, parche); la segunda tiene solo una imagen. Comprobar la ruta multipart, persistencia y publicación en el API. No usar fotografías de clientes ni SKU reales.
+
+En WebKit, viewport 390 × 844, abrir el catálogo y ficha mediante controles reales. Comprobar decodificación de cada vista, cambio de foto, selección exacta talla 10/Negro y precio L30 sin variación al cambiar la foto. En la segunda ficha, verificar que una imagen funciona sin selector. Agregar una pieza al carrito y completar retiro en tienda + efectivo. Interrumpir la respuesta de creación de orden una vez, reanudar el mismo intento tras recargar y consultar Mis pedidos. Confirmar en PostgreSQL una orden, una reserva, un checkout, un cumplimiento y un registro de pago pendiente, importe L30, sin salida SALE ni pago real. WebKit no equivale a Safari en un iPhone físico.
+
+El código desplegado d0fe92c6 conserva el arreglo de fotos, pero muestra únicamente la primera en la ficha. La rama de revisión permite seleccionar varias. No atribuir a las fotos reales la falta de galería; #155 requiere comprobar por separado existencia administrativa, carga pública y selección de vistas. El respaldo de código no contiene bytes de fotos. No se toca producción.
+
+## Evidencia local 2026-12-23
+Chromium 390 × 844, PostgreSQL 18.7, Bun 1.5.0: 5 archivos sintéticos cargados por multipart real de Control Center, recuperados byte a byte de PostgreSQL y desde storefront, 4 vistas decodificadas y seleccionables más ficha de una foto. El navegador real creó pedido desde catálogo y carrito, perdió la respuesta HTTP tras el commit, reanudó al recargar y conservó una referencia en Mis pedidos. SQL comprobó un pedido L30, una línea exacta, una reserva, un checkout, un retiro y pago pendiente, cero SALE. No se usaron referencias precargadas. La instalación WebKit local reportó dependencias GTK/Graphene ausentes; ejecución WebKit se incorpora al CI (resultado pendiente). No es una certificación en Safari físico ni validación de fotografías reales.
