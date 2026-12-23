@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process');
 const {webkit,chromium}=require('playwright');
 const origin='http://127.0.0.1:37892';
 (async()=>{
@@ -78,5 +79,66 @@ const origin='http://127.0.0.1:37892';
   assert.equal(info.count,1);
   assert.ok(info.scroll<=info.width+2);
   console.log(kind+': 4/4 decoded labeled images, single photo fallback, exact variant and price, checkout recovered after committed response loss and reload.');
+  await context.close();
+
+  // A separate customer chooses the one-piece DEMO garment. Editing the cart
+  // while a request is unresolved must not initiate a second order.
+  const ctx2=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,serviceWorkers:'block'});
+  const p2=await ctx2.newPage();p2.setDefaultTimeout(12000);
+  let pendingId=null,orderPosts=0,fulfillmentPosts=0,checkoutPosts=0;
+  await p2.route('**/*',async route=>{
+   const u=new URL(route.request().url());
+   if(u.origin!==origin)return route.abort();
+   if(route.request().method()==='POST'){
+    if(u.pathname==='/api/v1/orders'){
+     orderPosts++;
+     if(!pendingId){
+      const r=await route.fetch();assert.equal(r.status(),201);
+      pendingId=(await r.json()).order.id;
+      return route.abort('failed');
+     }
+    }else if(u.pathname==='/api/v1/fulfillments')fulfillmentPosts++;
+    else if(u.pathname==='/api/v1/checkouts')checkoutPosts++;
+   }
+   return route.continue();
+  });
+  await p2.goto(origin+'/#/catalog');
+  await p2.getByRole('link',{name:'Ver Prenda DEMO una foto',exact:true}).click();
+  await p2.locator('#variant').selectOption(process.env.MR_QA_VARIANT_SINGLE);
+  await p2.getByRole('button',{name:'Agregar al carrito'}).click();
+  await p2.locator('a[href="#/cart"]').first().click();
+  await p2.getByRole('button',{name:'Continuar compra'}).click();
+  await p2.locator('#name').fill('Cliente DEMO reserva vencida');
+  await p2.locator('#phone').fill('0000-0000');
+  await p2.locator('#delivery').selectOption('Retiro en tienda');
+  await p2.locator('#payment').selectOption('CASH');
+  await p2.getByRole('button',{name:'Revisar pedido'}).click();
+  await p2.getByRole('button',{name:'Crear orden, entrega y checkout'}).click();
+  await p2.getByRole('button',{name:'Reanudar pedido'}).waitFor();
+  assert.ok(pendingId);assert.equal(orderPosts,1);
+  const saved=await p2.evaluate(()=>localStorage.mrCart);
+  await p2.locator('a[href="#/cart"]').first().click();
+  await p2.getByRole('button',{name:'Reanudar pedido'}).waitFor();
+  assert.equal(await p2.evaluate(()=>localStorage.mrCart),saved);
+  // A user trying another product cannot edit the pending order.
+  await p2.goto(origin+'/#/catalog');
+  await p2.getByRole('link',{name:'Ver Prenda DEMO alternativa',exact:true}).click();
+  await p2.locator('#variant').selectOption(process.env.MR_QA_VARIANT_OTHER);
+  await p2.getByRole('button',{name:'Agregar al carrito'}).click();
+  await p2.getByRole('button',{name:'Reanudar pedido'}).waitFor();
+  assert.ok(await p2.evaluate(()=>Boolean(sessionStorage.mrCheckoutAttemptV1)));
+  assert.equal(orderPosts,1);
+  assert.equal(await p2.evaluate(()=>localStorage.mrCart),saved);
+  execFileSync('bun',['--no-env-file','run','scripts/qa/expire-browser-reservation-local.ts',String(pendingId)],{stdio:'inherit'});
+  await p2.goto(origin+'/#/cart');
+  await p2.getByRole('button',{name:'Reanudar pedido'}).click();
+  await p2.getByRole('heading',{name:'Carrito',exact:true}).waitFor();
+  assert.equal(await p2.evaluate(()=>sessionStorage.getItem('mrCheckoutAttemptV1')),null);
+  assert.equal(orderPosts,2);assert.equal(fulfillmentPosts,0);assert.equal(checkoutPosts,0);
+  await p2.locator('a[href="#/orders"]').first().click();
+  await p2.getByText('Cancelado',{exact:true}).first().waitFor();
+  assert.equal(await p2.locator('.order-card').count(),1);
+  console.log(kind+': expired reservation released, pending cart protected, history retained, no fulfillment/checkout/payment.');
+  await ctx2.close();
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

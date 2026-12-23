@@ -75,13 +75,17 @@ try{
   return Number(v.id);
  }
  const variant=await create("Prenda DEMO cuatro fotos","DEMO-GALLERY-10",[0,1,2,3]);
- await create("Prenda DEMO una foto","DEMO-SINGLE-10",[4]);
- const browser=launch(["node","scripts/qa/photo-checkout-browser.cjs"],{...e,MR_QA_VARIANT:String(variant)} as Record<string,string>);
+ const single=await create("Prenda DEMO una foto","DEMO-SINGLE-10",[4]);
+ const other=await create("Prenda DEMO alternativa","DEMO-OTHER-10",[]);
+ const browser=launch(["node","scripts/qa/photo-checkout-browser.cjs"],{...e,MR_QA_VARIANT:String(variant),MR_QA_VARIANT_SINGLE:String(single),MR_QA_VARIANT_OTHER:String(other)} as Record<string,string>);
  // Browser stdout is retained and any failure is propagated.
  assert.equal(await browser.exited,0,"browser regression failed");
- const [o]=await db`SELECT id,channel,grand_total_minor,status FROM orders`;
+ const [o]=await db`SELECT id,channel,grand_total_minor,status FROM orders WHERE status<>'CANCELLED'`;
  assert(o&&o.channel==="WEB"&&Number(o.grand_total_minor)===3000);
  const [counts]=await db`SELECT (SELECT count(*) FROM orders)::int AS orders,(SELECT count(*) FROM order_items WHERE order_id=${o.id} AND variant_id=${variant} AND quantity=1 AND unit_price_minor=3000)::int AS items,(SELECT count(*) FROM inventory_reservations WHERE order_id=${o.id} AND variant_id=${variant} AND status='ACTIVE')::int AS reservations,(SELECT count(*) FROM checkout_sessions WHERE order_id=${o.id})::int AS checkouts,(SELECT count(*) FROM fulfillments WHERE order_id=${o.id} AND type='STORE_PICKUP')::int AS fulfillments,(SELECT count(*) FROM payments WHERE order_id=${o.id} AND status='PENDING' AND amount_minor=3000)::int AS payments,(SELECT count(*) FROM inventory_movements WHERE reference=${"order:"+o.id} AND movement_type='SALE')::int AS sales`;
- assert.deepEqual({...counts},{orders:1,items:1,reservations:1,checkouts:1,fulfillments:1,payments:1,sales:0});
- console.log("PASS: one L30 exact-variant order, checkout, unpaid cash record and pickup; no sale movement.");
+ assert.deepEqual({...counts},{orders:2,items:1,reservations:1,checkouts:1,fulfillments:1,payments:1,sales:0});
+ const [expired]=await db`SELECT o.id,o.cancellation_reason,(SELECT count(*) FROM inventory_reservations WHERE order_id=o.id AND status='EXPIRED')::int AS reserves,(SELECT count(*) FROM payments WHERE order_id=o.id)::int AS payments,(SELECT count(*) FROM fulfillments WHERE order_id=o.id)::int AS fulfillments,(SELECT count(*) FROM checkout_sessions WHERE order_id=o.id)::int AS checkouts FROM orders o WHERE o.status='CANCELLED'`;
+ assert(expired&&expired.cancellation_reason==="reservation_expired"&&expired.reserves===1&&expired.payments===0&&expired.fulfillments===0&&expired.checkouts===0);
+ const [inv]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${single}`;assert(Number(inv.quantity)===1&&Number(inv.reserved)===0);
+ console.log("PASS: one L30 confirmed order and one expired order, no duplicate payments, no sale movement, restored availability.");
 }finally{for(const child of children.reverse()){try{child.kill()}catch{}}await Promise.all(children.map(ch=>ch.exited));await db.close()}

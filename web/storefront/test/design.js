@@ -216,6 +216,25 @@ const run = code => vm.runInContext(code, context);
   assert.equal(run('localStorage.mrCart'),undefined,'cart clears only after server checkout success');
   run('localStorage.mrCart='+JSON.stringify(savedCart));
 
+  // A changed checkout fingerprint cannot post. If a replay's state cannot be
+  // independently verified, preserve the pending attempt and never charge.
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'DEMO',phone:'0000',delivery:'Retiro en tienda',payment:'CASH'});sessionStorage.setItem('mrCheckoutAttemptV1',JSON.stringify({items:[{variantId:11,quantity:1}],fingerprint:'changed',orderKey:'demo-order-key',fulfillmentKey:'demo-ful-key',checkoutKey:'demo-checkout-key'}))");
+  let replayRequests=[];
+  context.fetch=async(url)=>{replayRequests.push(url);throw Error('not expected')};
+  await run('confirmOrder()');
+  assert.equal(replayRequests.length,0);
+  assert.equal(run('hasPendingCheckout()'),true);
+  await run("(async()=>{const a=readCheckoutAttempt();a.fingerprint=await checkoutFingerprint(JSON.parse(sessionStorage.mrCheckout),a.items);sessionStorage.setItem(checkoutAttemptKey,JSON.stringify(a))})()");
+  context.fetch=async(url)=>{replayRequests.push(url);if(url==='/api/v1/orders')return {ok:true,json:async()=>({replayed:true,order:{id:89,token:'order-89',status:'PENDING_CONFIRMATION'}})};return {ok:false};};
+  await run('confirmOrder()');
+  assert.deepEqual(replayRequests,['/api/v1/orders','/api/v1/orders/89?token=order-89']);
+  assert.equal(run('hasPendingCheckout()'),true);
+  assert.equal(run('localStorage.mrCart'),savedCart);
+  assert.equal(await run("closeExpiredCheckout({status:'CANCELLED',cancellationReason:'customer_cancelled'})"),false);
+  assert.equal(run('hasPendingCheckout()'),true);
+  run("sessionStorage.removeItem('mrCheckoutAttemptV1');sessionStorage.removeItem('mrCheckout')");
+  console.log('Checkout conflict checks: changed fingerprint and unverifiable replay stay blocked.');
+
   // A saved exact variant that disappears from the authoritative catalog
   // becomes blocked rather than being remapped to a different SKU.
   context.fetch = async () => ({ ok: true, json: async () => ({ data: [

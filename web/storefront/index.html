@@ -532,16 +532,34 @@ async function checkoutPost(path,key,body){
  return j;
 }
 function recordCheckoutOrder(o,co,ff){
- const refs=orderRefs().filter(ref=>String(ref.id)!==String(o.id));
- refs.unshift({id:o.id,token:o.token,orderNumber:o.orderNumber,status:co?.orderStatus||o.status,createdAt:o.createdAt,grandTotalMinor:co?.amountMinor??o.grandTotalMinor,currency:co?.currency||o.currency,
+ const previous=orderRefs();
+ const prior=previous.find(ref=>String(ref.id)===String(o.id)&&ref.token===o.token);
+ const refs=previous.filter(ref=>String(ref.id)!==String(o.id));
+ refs.unshift({...prior,id:o.id,token:o.token,orderNumber:o.orderNumber,status:co?.orderStatus||o.status,createdAt:o.createdAt,grandTotalMinor:co?.amountMinor??o.grandTotalMinor,currency:co?.currency||o.currency,
  ...(co?{checkoutId:co.id,checkoutToken:co.token,paymentMethod:co.paymentMethod,paymentStatus:co.payment?.status||'PENDING'}:{}),
  ...(ff?{fulfillmentId:ff.id,fulfillmentToken:ff.token,fulfillmentStatus:ff.status,fulfillmentType:ff.type,department:ff.destination?.department||null}:{})});
  saveOrderRefs(refs);
 }
+async function currentCheckoutOrder(o){
+ if(!o?.id||!o.token)throw new Error('order_reference_missing');
+ const r=await fetch('/api/v1/orders/'+encodeURIComponent(o.id)+'?token='+encodeURIComponent(o.token));
+ if(!r.ok)throw new Error('order_verification_failed');
+ const current=(await r.json()).order;
+ if(!current||String(current.id)!==String(o.id)||current.token!==o.token)throw new Error('order_verification_failed');
+ return current;
+}
+async function closeExpiredCheckout(o){
+ if(o?.status!=='CANCELLED'||o.cancellationReason!=='reservation_expired')return false;
+ recordCheckoutOrder(o);
+ sessionStorage.removeItem(checkoutAttemptKey);sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');
+ await syncCatalog();
+ go('cart');announce('La reserva anterior venció. Revisa disponibilidad y confirma una nueva compra si deseas continuar.');
+ return true;
+}
 async function confirmOrder(){
  if(checkoutBusy)return;
  let d;try{d=JSON.parse(sessionStorage.mrCheckout||'null')}catch{}
- let attempt=readCheckoutAttempt();
+ let attempt=readCheckoutAttempt(),knownOrder=null;
  if(!d||(!attempt&&hasPendingCheckout())){announce('Revisa el intento anterior antes de crear otro pedido');return}
  if(!attempt&&!cartReady()){announce('Selecciona variantes disponibles antes de confirmar');go('cart');return}
  checkoutBusy=true;
@@ -555,7 +573,11 @@ async function confirmOrder(){
    announce('El pedido original cambió. Revisa tus pedidos antes de iniciar otra compra');return;
   }
   announce('Registrando tu pedido…');
-  const {order:o}=await checkoutPost('orders',attempt.orderKey,orderPayload(d,attempt.items));
+  const replay=await checkoutPost('orders',attempt.orderKey,orderPayload(d,attempt.items));
+  knownOrder=replay.order;
+  const o=replay.replayed?await currentCheckoutOrder(knownOrder):knownOrder;
+  knownOrder=o;
+  if(await closeExpiredCheckout(o))return;
   attempt.orderNumber=o.orderNumber||String(o.id);
   sessionStorage.setItem(checkoutAttemptKey,JSON.stringify(attempt));
   recordCheckoutOrder(o);
@@ -572,6 +594,9 @@ async function confirmOrder(){
   sessionStorage.removeItem(checkoutAttemptKey);sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');
   announce('Pedido '+attempt.orderNumber+' confirmado');go('success');
  }catch(e){
+  if(knownOrder&&e.status===409&&['order_not_fulfillable','order_not_checkoutable','reservation_expired','reservation_invalid','reservation_not_available','reservation_not_active'].includes(e.message)){
+   try{if(await closeExpiredCheckout(await currentCheckoutOrder(knownOrder)))return}catch{}
+  }
   if(location.hash==='#/review'&&hasPendingCheckout())render();
   if(e.stage==='orders'&&!attempt?.orderNumber&&e.status===409&&['insufficient_stock','variant_not_available'].includes(e.message)){
    sessionStorage.removeItem(checkoutAttemptKey);
