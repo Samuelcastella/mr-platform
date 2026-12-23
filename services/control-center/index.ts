@@ -188,7 +188,7 @@ h1,h2,h3{font-family:Georgia,serif;font-weight:400}.eyebrow{font-size:10px;lette
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric,.panel{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
 .metric span{display:block;color:var(--muted);font-size:12px}.metric b{display:block;font:400 28px Georgia,serif;margin-top:8px}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0}.toolbar input,.toolbar select,input,select,textarea{border:1px solid #d8cfc2;border-radius:11px;padding:10px 11px;background:white;color:var(--ink)}
-.toolbar input{min-width:240px}.queue{display:grid;gap:10px}.item{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
+.phone-form.toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0}.phone-form label{min-width:0;font-size:14px;line-height:20px}.phone-form input:not([type=hidden]),.phone-form select{min-width:0;width:100%;font-size:16px;line-height:24px}.phone-form button{justify-self:start;font-size:16px;line-height:24px;font-weight:600;padding:8px 12px}.toolbar input{min-width:240px}.queue{display:grid;gap:10px}.item{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
 .item-head{display:flex;justify-content:space-between;gap:18px}.pill{display:inline-flex;padding:5px 9px;border-radius:999px;background:#f1eadf;font-size:11px;font-weight:800}.pill.high{background:#fff0e7;color:#8f3d1c}
 .meta{font-size:12px;color:var(--muted);line-height:1.6}.message{padding:12px 0;line-height:1.6}.actions{display:grid;grid-template-columns:1fr 90px 1fr 1.4fr auto;gap:8px;align-items:end;border-top:1px solid #eee5d9;padding-top:14px;margin-top:10px}
 label{display:grid;gap:5px;font-size:11px;font-weight:800}textarea{min-height:70px;resize:vertical}
@@ -480,9 +480,73 @@ function hnlMinor(value:unknown,currency="HNL"){
   return (currency==="HNL"?"L ":currency+" ")+amount.toLocaleString("es-HN",{minimumFractionDigits:2,maximumFractionDigits:2});
 }
 
+function phoneLink(session:Session){
+  const permissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
+  return permissions.includes("orders.create")&&permissions.includes("orders.read")
+    ? '<p><a href="/orders/phone">Registrar pedido por teléfono</a></p>' : "";
+}
+
+function phoneFields(d:any,session:Session){
+  return Object.entries({csrf:session.csrf,key:d.key,locationId:d.locationId,variantId:d.variantId,expectedPriceMinor:d.expectedPriceMinor,quantity:d.quantity,name:d.name,phone:d.phone})
+    .map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+esc(v)+'">').join("");
+}
+
+function phoneDraft(fd:FormData){
+  const d={key:String(fd.get("key")||""),locationId:Number(fd.get("locationId")),variantId:Number(fd.get("variantId")),expectedPriceMinor:Number(fd.get("expectedPriceMinor")),quantity:Number(fd.get("quantity")),name:String(fd.get("name")||"").trim(),phone:String(fd.get("phone")||"").trim()};
+  return /^[0-9a-f-]{36}$/i.test(d.key)&&[d.locationId,d.variantId,d.expectedPriceMinor,d.quantity].every(Number.isSafeInteger)&&d.locationId>0&&d.variantId>0&&d.expectedPriceMinor>=0&&Number.isSafeInteger(d.expectedPriceMinor*d.quantity)&&d.quantity>=1&&d.quantity<=99&&d.name.length>0&&d.name.length<=120&&d.phone.length>0&&d.phone.length<=80 ? d : null;
+}
+
+const phoneHeading='<div class="eyebrow">Pedidos · Teléfono</div><h1>Registrar pedido telefónico</h1>';
+async function phonePage(url:URL,session:Session){
+  const locationId=Number(url.searchParams.get("locationId")||0);
+  const q=(url.searchParams.get("q")||"").slice(0,100);
+  const path="/v1/internal/orders/phone-options"+(locationId>0?"?locationId="+locationId+"&q="+encodeURIComponent(q):"");
+  const r=await api(path,{cookieHeader:session.cookieHeader});
+  if(!r.response?.ok)return shell(phoneHeading+'<div class="panel">No hay acceso a esta ubicación o el servicio no está disponible. <a href="/orders/phone">Volver</a></div>',session);
+  const locations:any[]=r.body.locations||[], variants:any[]=r.body.variants||[], recent:any[]=r.body.recent||[];
+  const options=locations.map(l=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===locationId?'selected':'')+'>'+esc(l.name)+'</option>').join("");
+  const find='<form method="get" action="/orders/phone" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><label>Nombre o SKU<input name="q" value="'+esc(q)+'" maxlength="100"></label><button>Consultar disponibilidad</button></form>';
+  const choices=variants.map(v=>'<option value="'+Number(v.id)+':'+Number(v.price_minor)+'">'+esc([v.name,v.sku,v.size,v.color,hnlMinor(v.price_minor),v.available+' disponibles'].filter(x=>x!=null&&x!=="").join(" · "))+'</option>').join("");
+  const form=locationId>0?(choices?'<section class="panel"><h2>Datos del pedido</h2><p>Una variante por pedido en este piloto. La disponibilidad se verifica nuevamente al reservar.</p><form method="post" action="/orders/phone/review" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+locationId+'"><input type="hidden" name="q" value="'+esc(q)+'"><label>Variante exacta<select name="variant" required><option value="">Elige una variante</option>'+choices+'</select></label><label>Cantidad<input name="quantity" type="number" min="1" max="99" value="1" required></label><label>Nombre del cliente<input name="name" maxlength="120" required></label><label>Teléfono<input name="phone" type="tel" maxlength="80" required></label><button>Revisar pedido</button></form></section>':'<section class="panel">No hay variantes disponibles para esta búsqueda. Prueba otro nombre o SKU.</section>'):'';
+  const history=locationId>0?'<section class="panel"><h2>Últimos pedidos telefónicos de esta ubicación</h2><p>Si una confirmación se interrumpió, comprueba aquí antes de iniciar otro pedido.</p>'+ (recent.length?recent.map(o=>'<p><a href="/orders/phone/receipt/'+Number(o.id)+'">'+esc(o.order_number)+'</a> · '+esc(o.status)+' · '+esc(hnlMinor(o.grand_total_minor,o.currency))+'</p>').join(""):'<p>No hay pedidos telefónicos registrados.</p>')+'</section>':'';
+  return shell(phoneHeading+'<p>Consulta existencias y registra una reserva. No se realiza ningún cobro ni se confirma una entrega.</p><section class="panel">'+find+'</section>'+form+history,session);
+}
+
+async function reviewPhone(fd:FormData,session:Session){
+  const [variant,price]=String(fd.get("variant")||"").split(":");
+  fd.set("variantId",variant||"");fd.set("expectedPriceMinor",price||"");fd.set("key",crypto.randomUUID());
+  const d=phoneDraft(fd);
+  if(!d)return html(shell(phoneHeading+'<p>Datos incompletos o cantidad inválida. <a href="/orders/phone">Volver</a></p>',session),400);
+  const r=await api("/v1/internal/orders/phone-options?locationId="+d.locationId+"&q="+encodeURIComponent(String(fd.get("q")||"").slice(0,100)),{cookieHeader:session.cookieHeader});
+  const v=r.response?.ok&&r.body.variants?.find((v:any)=>Number(v.id)===d.variantId&&Number(v.price_minor)===d.expectedPriceMinor);
+  const loc=r.response?.ok&&r.body.locations?.find((l:any)=>Number(l.id)===d.locationId);
+  if(!v||!loc||Number(v.available)<d.quantity)return html(shell(phoneHeading+'<p>El precio o la disponibilidad cambió. <a href="/orders/phone?locationId='+d.locationId+'">Consultar otra vez</a></p>',session),409);
+  return html(shell(phoneHeading+'<section class="panel"><h2>Revisar antes de reservar</h2><p>'+esc(loc.name)+'</p><p>'+esc([v.name,v.sku,v.size,v.color].filter(Boolean).join(" · "))+'</p><p>'+esc(d.name)+' · '+esc(d.phone)+'</p><p>'+d.quantity+' × '+esc(hnlMinor(d.expectedPriceMinor))+'</p><h3>Subtotal de productos: '+esc(hnlMinor(d.expectedPriceMinor*d.quantity))+'</h3><p>Reserva temporal, pendiente de confirmación. Sin cobro, factura o entrega registrada.</p><form method="post" action="/orders/phone/confirm">'+phoneFields(d,session)+'<button>Confirmar reserva telefónica</button></form><p><a href="/orders/phone?locationId='+d.locationId+'">Volver sin reservar</a></p></section>',session));
+}
+
+async function phoneReceipt(id:number,session:Session){
+  const r=await api("/v1/internal/orders/"+id,{cookieHeader:session.cookieHeader});
+  const o=r.response?.ok&&r.body.order;
+  if(!o||o.channel!=="PHONE")return html(shell(phoneHeading+'<p>Pedido no disponible.</p>',session),404);
+  const lines=(o.items||[]).map((i:any)=>'<p>'+esc(i.productName)+' · '+esc(i.sku)+' · '+esc(i.quantity)+' × '+esc(hnlMinor(i.unitPriceMinor,i.currency))+'</p>').join("");
+  const expiry=(o.reservations||[]).filter((v:any)=>v.status==="ACTIVE").map((v:any)=>v.expiresAt).filter(Boolean).sort()[0];
+  const deadline=expiry?'<p>Vencimiento de reserva registrada: '+esc(new Date(expiry).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+' (Honduras).</p>':"";
+  return html(shell(phoneHeading+'<section class="panel"><h2>Pedido '+esc(o.orderNumber)+'</h2><p>Estado: '+esc(o.status)+'</p>'+lines+'<h3>'+esc(hnlMinor(o.grandTotalMinor,o.currency))+'</h3>'+deadline+'<p>Este registro no constituye una constancia de pago ni de entrega.</p><a href="/orders/phone?locationId='+Number(o.locationId)+'">Volver a pedidos telefónicos</a></section>',session));
+}
+
+async function confirmPhone(fd:FormData,session:Session){
+  const d=phoneDraft(fd);
+  if(!d)return html(shell(phoneHeading+'<p>Datos inválidos.</p>',session),400);
+  const r=await api("/v1/internal/orders/phone",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:d.key,body:{locationId:d.locationId,expectedPriceMinor:d.expectedPriceMinor,items:[{variantId:d.variantId,quantity:d.quantity}],customer:{name:d.name,phone:d.phone}}});
+  if(r.response?.ok&&Number.isSafeInteger(r.body?.order?.id))return redirect("/orders/phone/receipt/"+r.body.order.id);
+  if(!r.response||r.response.status>=500||r.response.ok)return html(shell(phoneHeading+'<section class="panel"><h2>Resultado por confirmar</h2><p>No inicies otro pedido. Reintenta esta misma reserva con la misma referencia.</p><form method="post" action="/orders/phone/confirm">'+phoneFields(d,session)+'<button>Comprobar la misma reserva</button></form></section>',session),503);
+  const message:Record<string,string>={insufficient_stock:"Ya no hay cantidad suficiente.",variant_not_available:"La variante ya no está disponible.",price_changed:"El precio cambió. Confirma el precio actualizado antes de reservar.",idempotency_conflict:"La referencia ya se utilizó con otros datos. Comprueba los pedidos registrados antes de intentar otro."};
+  return html(shell(phoneHeading+'<p>'+esc(message[r.body?.error]||"No se pudo registrar la reserva.")+'</p><a href="/orders/phone?locationId='+d.locationId+'">Consultar pedidos y disponibilidad</a>',session),r.response.status);
+}
+
 async function ordersPage(url:URL,session:Session){
   const result=await api("/v1/internal/orders",{cookieHeader:session.cookieHeader});
-  if(result.response?.status===403)return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso orders.read.</p></div>',session);
+  if(result.response?.status===403)return shell('<div class="panel empty"><h2>Listado general no disponible para esta sesión</h2>'+phoneLink(session)+'</div>',session);
   if(!result.response?.ok)return shell('<div class="panel empty"><h2>Pedidos no disponibles</h2></div>',session);
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const next:Record<string,string[]>={
@@ -502,7 +566,7 @@ async function ordersPage(url:URL,session:Session){
       :"";
     return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay pedidos.</div>';
-  return shell('<div class="eyebrow">Pedidos</div><h1>Ventas y estados de pedido</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+  return shell('<div class="eyebrow">Pedidos</div><h1>Ventas y estados de pedido</h1>'+phoneLink(session)+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
 }
 
 async function customersPage(url:URL,session:Session){
@@ -2804,6 +2868,14 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
     }
 
 
+    if(url.pathname==="/orders/phone"&&req.method==="GET")return html(await phonePage(url,session));
+    const phoneReceiptMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)$/);
+    if(phoneReceiptMatch&&req.method==="GET")return phoneReceipt(Number(phoneReceiptMatch[1]),session);
+    if((url.pathname==="/orders/phone/review"||url.pathname==="/orders/phone/confirm")&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      return url.pathname.endsWith("/review")?reviewPhone(fd,session):confirmPhone(fd,session);
+    }
     if(url.pathname==="/orders"&&req.method==="GET")return html(await ordersPage(url,session));
     if(url.pathname==="/customers"&&req.method==="GET")return html(await customersPage(url,session));
     if(url.pathname==="/suppliers"&&req.method==="GET")return html(await suppliersPage(url,session));

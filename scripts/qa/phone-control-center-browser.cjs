@@ -1,0 +1,42 @@
+const assert=require("node:assert/strict");
+const {chromium,webkit}=require("playwright");
+const origin="http://127.0.0.1:3023";
+(async()=>{
+ const kind=process.env.MR_QA_BROWSER||"webkit";
+ const browser=await (kind==="chromium"?chromium:webkit).launch({headless:true,...(kind==="chromium"&&process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
+ try{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},hasTouch:true});
+  const page=await ctx.newPage();
+  await page.route("**/*",r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
+  await page.goto(origin+"/login");
+  await page.locator("[name=email]").fill(process.env.MR_QA_PHONE_EMAIL);
+  await page.locator("[name=password]").fill(process.env.MR_QA_PHONE_PASSWORD);
+  await page.locator("form[action='/login'] button").click();
+  await page.waitForURL(origin+"/");
+  await page.goto(origin+"/orders");
+  await page.getByRole("link",{name:"Registrar pedido por teléfono"}).click();
+  await page.getByLabel("Ubicación").selectOption(process.env.MR_QA_PHONE_LOC);
+  await page.getByLabel("Nombre o SKU").fill("DEMO Phone Precio");
+  await page.getByRole("button",{name:"Consultar disponibilidad"}).click();
+  await page.getByLabel("Variante exacta").waitFor();
+  for(const width of [320,390,1280]){
+   await page.setViewportSize({width,height:844});
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"horizontal overflow "+width);
+   const rect=await page.getByLabel("Variante exacta").boundingBox();
+   assert.ok(rect&&rect.width>0&&rect.x>=0&&rect.x+rect.width<=width+2,"variant selector visible "+width);
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.getByLabel("Variante exacta").selectOption(process.env.MR_QA_PHONE_VARIANT+":3500");
+  await page.getByLabel("Nombre del cliente").fill("DEMO Cliente móvil");
+  await page.getByLabel("Teléfono",{exact:true}).fill("00000000");
+  await page.getByRole("button",{name:"Revisar pedido"}).click();
+  await page.getByRole("heading",{name:"Revisar antes de reservar"}).waitFor();
+  assert.match(await page.locator("main").innerText(),/35\.00/);
+  await page.getByRole("button",{name:"Confirmar reserva telefónica"}).click();
+  await page.waitForURL(/\/orders\/phone\/receipt\/\d+$/);
+  assert.match(await page.locator("main").innerText(),/PENDING_CONFIRMATION/);
+  await page.reload();
+  assert.match(await page.locator("main").innerText(),/35\.00/);
+  console.log(kind+": registro telefónico real, revisión, recibo recargable; 320/390/1280 sin desbordamiento.");
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1});

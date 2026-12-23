@@ -27,4 +27,5 @@ for suite in orders checkout fulfillment returns; do
   bun --no-env-file run "services/catalog-api/test/$suite.integration.ts"
 done
 bun --no-env-file run services/control-center/test/integration.ts
+bun --no-env-file run scripts/qa/phone-control-center-local.ts
 bun --no-env-file run scripts/qa/return-cash-browser-local.ts

@@ -1,4 +1,4 @@
-import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
+import { auditActor, authorizeInternal, writeAuditEvent, readStaffSession, requireStaffPermission, permissionAllowed, type StaffActor } from "./auth";
 
 type DB = any;
 
@@ -405,8 +405,10 @@ export async function ensureOrdersSchema(db: DB) {
   `);
 }
 
-async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number) => string) {
-  const key = clean(req.headers.get("idempotency-key"), 128);
+async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number) => string, staff?: { actor: StaffActor; expectedPriceMinor: number }) {
+  const rawKey = clean(req.headers.get("idempotency-key"), 128);
+  if (!staff && rawKey.startsWith("staff-phone:")) return json({ error: "reserved_idempotency_key" }, 400);
+  const key = staff ? "staff-phone:" + staff.actor.userId + ":" + rawKey : rawKey;
   if (key.length < 8) return json({ error: "idempotency_key_required" }, 400);
 
   const length = Number(req.headers.get("content-length") || 0);
@@ -419,7 +421,7 @@ async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number
   if ("error" in normalized) return json({ error: normalized.error }, 400);
   if (!CHANNELS.has(normalized.value.channel)) return json({ error: "invalid_channel" }, 400);
 
-  const hash = requestHash(normalized.value);
+  const hash = requestHash(staff ? { ...normalized.value, expectedPriceMinor: staff.expectedPriceMinor } : normalized.value);
 
   const existing = await db`
     SELECT id, idempotency_hash
@@ -496,6 +498,9 @@ async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number
         currency = lineCurrency;
 
         const unitPriceMinor = Number(row.price_minor);
+        if (staff && (lineCurrency !== "HNL" || unitPriceMinor !== staff.expectedPriceMinor)) {
+          return { error: "price_changed", status: 409, variantId: item.variantId };
+        }
         const lineTotalMinor = unitPriceMinor * item.quantity;
         if (!Number.isSafeInteger(lineTotalMinor)) return { error: "amount_too_large", status: 400 };
 
@@ -591,13 +596,25 @@ async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number
 
       await tx`
         INSERT INTO order_status_history(order_id, from_status, to_status, actor, reason)
-        VALUES(${orderId}, NULL, 'PENDING_CONFIRMATION', 'public', 'order_created')`;
+        VALUES(${orderId}, NULL, 'PENDING_CONFIRMATION', ${staff ? "staff:" + staff.actor.userId : "public"}, 'order_created')`;
 
+      if (staff) await writeAuditEvent(tx, {
+        ...auditActor(staff.actor), action: "order.phone_created", resourceType: "Order",
+        resourceId: orderId, locationId, outcome: "SUCCESS",
+        metadata: { channel: "PHONE", variantId: normalized.value.items[0].variantId, quantity: normalized.value.items[0].quantity }
+      });
       return { orderId };
     });
 
     if ((created as any).error) {
       const e: any = created;
+      // A concurrent identical submission may reach the availability check after the first commit.
+      if (staff) {
+        const rows = await db`SELECT id, idempotency_hash FROM orders WHERE idempotency_key = ${key} LIMIT 1`;
+        if (rows.length) return rows[0].idempotency_hash === hash
+          ? json({ order: await loadOrder(db, Number(rows[0].id)), replayed: true })
+          : json({ error: "idempotency_conflict" }, 409);
+      }
       return json({ error: e.error, variantId: e.variantId, available: e.available }, e.status || 400);
     }
 
@@ -621,6 +638,61 @@ async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number
 export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: unknown, max: number) => string) {
   if (url.pathname === "/v1/orders" && req.method === "POST") {
     return createOrder(req, db, clean);
+  }
+
+  if (url.pathname === "/v1/internal/orders/phone-options" && req.method === "GET") {
+    const actor = await readStaffSession(req, db);
+    if (!actor) return json({ error: "unauthorized" }, 401);
+    const locations = (await db`SELECT id, name FROM locations WHERE active ORDER BY id`)
+      .filter((r: any) => ["orders.create", "orders.read"].every(p => permissionAllowed(actor.grants, p, Number(r.id))));
+    if (!locations.length) return json({ error: "forbidden" }, 403);
+    const raw = url.searchParams.get("locationId");
+    if (raw === null) return json({ locations, variants: [] });
+    const locationId = Number(raw);
+    if (!locations.some((r: any) => Number(r.id) === locationId)) return json({ error: "forbidden" }, 403);
+    const q = clean(url.searchParams.get("q"), 100);
+    const variants = await db`
+      SELECT pv.id, pv.sku, pv.size, pv.color, p.name,
+             ROUND(pv.price * 100)::bigint AS price_minor, i.quantity - i.reserved AS available
+      FROM product_variants pv JOIN products p ON p.id = pv.product_id
+      JOIN inventory i ON i.variant_id = pv.id AND i.location_id = ${locationId}
+      WHERE pv.active AND p.status = 'active' AND pv.currency = 'HNL' AND i.quantity > i.reserved
+        AND (${q} = '' OR strpos(lower(p.name), lower(${q})) > 0 OR strpos(lower(pv.sku), lower(${q})) > 0)
+      ORDER BY p.name, pv.sku LIMIT 100`;
+    const recent = await db`
+      SELECT id, order_number, status, grand_total_minor, currency, created_at
+      FROM orders WHERE channel = 'PHONE' AND location_id = ${locationId}
+      ORDER BY created_at DESC LIMIT 20`;
+    return json({ locations, variants, recent });
+  }
+
+  if (url.pathname === "/v1/internal/orders/phone" && req.method === "POST") {
+    const rawKey = req.headers.get("idempotency-key") || "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawKey)) return json({ error: "idempotency_key_required" }, 400);
+    if (Number(req.headers.get("content-length") || 0) > 32768) return json({ error: "payload_too_large" }, 413);
+    let body: any;
+    try { body = await req.json(); } catch { return json({ error: "invalid_json" }, 400); }
+    const locationId = body?.locationId;
+    const expectedPriceMinor = body?.expectedPriceMinor;
+    if (!Number.isSafeInteger(locationId) || locationId < 1 || !Number.isSafeInteger(expectedPriceMinor) || expectedPriceMinor < 0 ||
+        !Array.isArray(body?.items) || body.items.length !== 1 || !clean(body?.customer?.name, 120) || !clean(body?.customer?.phone, 80)) {
+      return json({ error: "invalid_phone_order" }, 400);
+    }
+    const auth = await requireStaffPermission(req, db, "orders.create", { locationId, requireCsrf: true });
+    if (!auth.ok) return auth.response;
+    if (!permissionAllowed(auth.actor.grants, "orders.read", locationId)) return json({ error: "forbidden" }, 403);
+    // Force channel and location; never accept a staff key from the public endpoint.
+    const orderReq = new Request(req.url, {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": rawKey.toLowerCase() },
+      body: JSON.stringify({ channel: "PHONE", locationId, customer: body.customer, items: body.items })
+    });
+    const response = await createOrder(orderReq, db, clean, { actor: auth.actor, expectedPriceMinor });
+    const result = await response.json();
+    if (result.order) {
+      const { token, ...order } = result.order;
+      return json({ order, replayed: result.replayed }, response.status);
+    }
+    return json(result, response.status);
   }
 
   const publicOrder = url.pathname.match(/^\/v1\/orders\/(\d+)$/);
