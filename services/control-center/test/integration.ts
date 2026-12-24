@@ -175,6 +175,42 @@ try {
     "Control Center establece sesión StaffUser y CSRF"
   );
 
+  // M12 physical count: actual staff/BFF form, without granting global catalog/procurement.
+  const countVariantId=Number((await db`INSERT INTO product_variants(product_id,sku,size,color,cost,price,currency,active)
+    VALUES(${purchaseProductId},${"COUNT-DEMO-"+crypto.randomUUID()},'S','Azul',0,30,'HNL',TRUE) RETURNING id`)[0].id);
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${countVariantId},${purchaseLocationId},3,1)`;
+  const otherCountLocation=Number((await db`INSERT INTO locations(name,country_code,type,active) VALUES('DEMO otra sucursal','HN','store',TRUE) RETURNING id`)[0].id);
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${countVariantId},${otherCountLocation},40,0)`;
+  const countEmail="m12-count-"+crypto.randomUUID()+"@example.test", countPassword="M12-"+crypto.randomUUID()+"-9Z!";
+  const countUser=Number((await db`INSERT INTO staff_users(email_normalized,display_name,password_hash,status,email_verified_at)
+    VALUES(${countEmail},'DEMO Inventory Operator',${await Bun.password.hash(countPassword,{algorithm:"argon2id"})},'ACTIVE',NOW()) RETURNING id`)[0].id);
+  await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type,scope_location_id)
+    SELECT ${countUser},id,'LOCATION',${purchaseLocationId} FROM roles WHERE code='INVENTORY_OPERATOR'`;
+  const countLogin=await fetch(centerBase+"/login",{method:"POST",redirect:"manual",body:new URLSearchParams({email:countEmail,password:countPassword})});
+  const countCookies=cookieHeaderFrom(countLogin),countCsrf=cookieValue(countCookies,"mrcc_csrf");
+  const countPage="/inventory-adjustments?locationId="+purchaseLocationId+"&variantId="+countVariantId;
+  const countHtml=await (await fetch(centerBase+countPage,{headers:{cookie:countCookies}})).text();
+  ok(countLogin.status===303&&countHtml.includes("Físico registrado: <strong>3</strong> · Reservado: 1 · Disponible: 2"),"operadora acotada abre conteo exacto en Control Center");
+  ok(!countHtml.includes("DEMO otra sucursal"),"selector no muestra sucursal ajena");
+  const wrongCount=await (await fetch(centerBase+"/inventory-adjustments?locationId="+otherCountLocation+"&variantId="+countVariantId,{headers:{cookie:countCookies}})).text();
+  ok(wrongCount.includes("Ubicación no autorizada")&&!wrongCount.includes("Físico registrado:"),"ubicación ajena no cae silenciosamente en otra");
+  const countKey=countHtml.match(/name="key" value="([0-9a-f-]{36})"/)?.[1]||"";
+  const countBody=new URLSearchParams({csrf:countCsrf,locationId:String(purchaseLocationId),variantId:String(countVariantId),expectedQuantity:"3",countedQuantity:"2",note:"DEMO conteo",key:countKey,confirmed:"yes"});
+  const countSubmit=()=>fetch(centerBase+"/inventory-adjustments/count",{method:"POST",redirect:"manual",headers:{cookie:countCookies},body:countBody});
+  const countResults=await Promise.all([countSubmit(),countSubmit()]);
+  ok(countResults.every(r=>r.status===303&&r.headers.get("location")?.includes("n=created")),"formulario conteo reintenta mismo borrador");
+  const countList=await (await fetch(centerBase+countPage,{headers:{cookie:countCookies}})).text();
+  ok(countList.includes("Físico esperado 3 · Físico contado 2 · Diferencia -1")&&!countList.includes(">Aplicar al Kardex<"),"operadora ve diferencia sin permiso de aplicar");
+  const countRows=await db`SELECT r.id FROM inventory_adjustment_requests r JOIN inventory_adjustment_lines l ON l.adjustment_request_id=r.id WHERE l.variant_id=${countVariantId}`;
+  ok(countRows.length===1&&Number((await db`SELECT quantity FROM inventory WHERE variant_id=${countVariantId} AND location_id=${purchaseLocationId}`)[0].quantity)===3,"borrador único sin movimiento físico");
+  const countRequestId=Number(countRows[0]?.id);
+  const ccCountAction=(verb:string,cookie:string,token:string)=>fetch(centerBase+"/inventory-adjustments/"+countRequestId+"/"+verb,{method:"POST",redirect:"manual",headers:{cookie},body:new URLSearchParams({csrf:token,locationId:String(purchaseLocationId)})});
+  ok((await ccCountAction("submit",countCookies,countCsrf)).headers.get("location")?.includes("n=submitted"),"operadora envía solicitud desde el panel");
+  ok((await ccCountAction("approve",cookies,csrf)).headers.get("location")?.includes("n=approved"),"otro usuario aprueba en el panel");
+  ok((await ccCountAction("post",cookies,csrf)).headers.get("location")?.includes("n=posted"),"supervisor aplica ajuste desde el panel");
+  const physical=(await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${countVariantId} AND location_id=${purchaseLocationId}`)[0];
+  ok(Number(physical.quantity)===2&&Number(physical.reserved)===1,"cantidad exacta y reserva intacta tras aplicar desde panel");
+
   const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8xUAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
   const catalog = await fetch(centerBase + "/catalog", {headers:{cookie:cookies}});
   const catalogHtml = await catalog.text();

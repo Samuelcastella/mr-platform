@@ -1764,37 +1764,13 @@ async function returnDetailPage(url:URL,session:Session,id:number){
 
 
 async function inventoryAdjustmentsPage(url:URL,session:Session){
-  const roles:any[]=Array.isArray(session.user?.roles)?session.user.roles:[];
-  const permissions=new Set(Array.isArray(session.user?.permissions)?session.user.permissions:[]);
-  const scopedLocationIds=roles
-    .filter((r:any)=>r?.scopeType==="LOCATION"&&Number(r?.locationId)>0)
-    .map((r:any)=>Number(r.locationId));
-  const hasGlobal=roles.some((r:any)=>r?.scopeType==="GLOBAL");
-
-  const [locationsResult,catalogResultApi]=await Promise.all([
-    api("/v1/internal/locations",{cookieHeader:session.cookieHeader}),
-    api("/v1/internal/catalog",{cookieHeader:session.cookieHeader})
-  ]);
-
-  if(locationsResult.response?.status===403||catalogResultApi.response?.status===403){
-    return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Faltan permisos de inventario/procurement para operar ajustes.</p></div>',session);
-  }
-  if(!locationsResult.response?.ok||!catalogResultApi.response?.ok){
-    return shell('<div class="panel empty"><h2>Ajustes no disponibles</h2><p>No se pudo consultar ubicaciones o catálogo.</p></div>',session);
-  }
-
-  const allLocations:any[]=Array.isArray(locationsResult.body?.data)?locationsResult.body.data:[];
-  const locations=hasGlobal?allLocations:allLocations.filter((l:any)=>scopedLocationIds.includes(Number(l.id)));
-  const requestedLocation=Number(url.searchParams.get("locationId")||0);
-  const selectedLocationId=
-    requestedLocation&&locations.some((l:any)=>Number(l.id)===requestedLocation)
-      ?requestedLocation
-      :Number(locations[0]?.id||0);
-
-  if(!selectedLocationId){
-    return shell('<div class="panel empty"><h2>Sin ubicación autorizada</h2><p>Tu usuario no tiene una ubicación operativa disponible para ajustes.</p></div>',session);
-  }
-
+  const requestedLocation=url.searchParams.get("locationId");
+  const options=await api("/v1/internal/inventory-adjustments/options"+(requestedLocation!==null?"?locationId="+encodeURIComponent(requestedLocation):""),{cookieHeader:session.cookieHeader});
+  if(options.response?.status===403)return shell('<div class="panel empty"><h2>Ubicación no autorizada o sin permisos</h2><a href="/inventory-adjustments">Elegir otra ubicación</a></div>',session);
+  if(!options.response?.ok)return shell('<div class="panel empty"><h2>Ajustes no disponibles</h2><p>No se pudieron consultar ubicaciones y variantes autorizadas.</p></div>',session);
+  const locations:any[]=options.body.locations||[];
+  const selectedLocationId=Number(options.body.locationId);
+  const variants:{id:number,label:string}[]=options.body.variants||[];
   const adjustmentsResult=await api(
     "/v1/internal/inventory-adjustments?locationId="+selectedLocationId,
     {cookieHeader:session.cookieHeader}
@@ -1803,22 +1779,17 @@ async function inventoryAdjustmentsPage(url:URL,session:Session){
     return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso inventory_adjustments.read para esta ubicación.</p></div>',session);
   }
 
+  if(!adjustmentsResult.response?.ok)return shell('<div class="panel empty"><h2>Ajustes no disponibles</h2><p>No se pudo consultar esta ubicación.</p></div>',session);
   const adjustments:any[]=Array.isArray(adjustmentsResult.body?.data)?adjustmentsResult.body.data:[];
-  const products:any[]=Array.isArray(catalogResultApi.body?.data)?catalogResultApi.body.data:[];
-  const variants=products.flatMap((p:any)=>
-    (Array.isArray(p.variants)?p.variants:[]).map((v:any)=>({
-      id:Number(v.id),
-      label:String(v.sku||("Variante "+v.id))+" · "+String(p.name||"Producto"),
-      available:Number(v.available||0)
-    }))
-  );
-
   const selectedVariantId=Number(url.searchParams.get("variantId")||0);
   const requestedDays=Number(url.searchParams.get("days")||90);
   const performanceDays=Number.isSafeInteger(requestedDays)&&requestedDays>=30&&requestedDays<=365?requestedDays:90;
   const n=url.searchParams.get("n")||"";
   const messages:any={
-    created:"Solicitud de ajuste creada.",
+    created:"Solicitud de ajuste creada. Todavía no cambia el inventario.",
+    count_stale:"El stock físico registrado cambió. Vuelve a consultar y realizar el conteo antes de crear o aplicar otro ajuste.",
+    count_matches:"El conteo coincide con la cantidad registrada. No se creó un ajuste.",
+    reserved_exceeds_quantity:"El conteo sería inferior a las reservas vigentes. Revisa los pedidos antes de aplicar un ajuste.",
     submitted:"Solicitud enviada a aprobación.",
     approved:"Ajuste aprobado.",
     rejected:"Ajuste rechazado.",
@@ -1834,15 +1805,25 @@ async function inventoryAdjustmentsPage(url:URL,session:Session){
   ).join("");
 
   const variantOptions=variants.map((v:any)=>
-    '<option value="'+v.id+'" '+(v.id===selectedVariantId?'selected':'')+'>'+esc(v.label)+' · disp. '+v.available+'</option>'
+    '<option value="'+v.id+'" '+(v.id===selectedVariantId?'selected':'')+'>'+esc(v.label)+'</option>'
   ).join("");
 
-  const canApprove=permissions.has("inventory_adjustments.approve");
-  const canPost=permissions.has("inventory_adjustments.post");
+  const canCreate=options.body.canCreate===true;
+  const canSubmit=options.body.canSubmit===true;
+  const countResult=selectedVariantId&&variants.some(v=>v.id===selectedVariantId)
+    ?await api("/v1/internal/inventory-adjustments/count?locationId="+selectedLocationId+"&variantId="+selectedVariantId,{cookieHeader:session.cookieHeader})
+    :null;
+  const count=countResult?.response?.ok?countResult.body:null;
+  const countPanel='<section class="panel"><h2>Conteo físico por ubicación</h2><p>Cuenta todas las piezas físicas, incluidas las reservadas. La disponibilidad para venta no es el conteo físico.</p><form class="toolbar" method="get" action="/inventory-adjustments"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><label>Variante exacta<select name="variantId" required><option value="">Seleccionar</option>'+variantOptions+'</select></label><button>Consultar existencias de esta ubicación</button></form>'+
+    (count?'<p><strong>'+esc(count.name)+' · '+esc(count.sku)+'</strong></p><p>Físico registrado: <strong>'+esc(count.expectedQuantity)+'</strong> · Reservado: '+esc(count.reservedQuantity)+' · Disponible: '+esc(count.availableQuantity)+'</p>'+
+      (canCreate?'<form class="toolbar" method="post" action="/inventory-adjustments/count"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><input type="hidden" name="variantId" value="'+selectedVariantId+'"><input type="hidden" name="expectedQuantity" value="'+esc(count.expectedQuantity)+'"><input type="hidden" name="key" value="'+crypto.randomUUID()+'"><label>Piezas físicas contadas<input type="number" inputmode="numeric" min="0" max="1000000" step="1" name="countedQuantity" required></label><label>Nota del conteo (sin datos personales)<input name="note" required maxlength="500"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo el conteo para esta ubicación y variante.</label><button>Crear borrador de diferencia</button></form>':'<p>Tu sesión solo permite consultar.</p>'):
+      countResult?'<p>No hay cantidad física registrada para esta variante y ubicación, o no se pudo consultar.</p>':'')+'</section>';
+  const canApprove=options.body.canApprove===true;
+  const canPost=options.body.canPost===true;
 
   const cards=adjustments.length?adjustments.map((a:any)=>{
     let actions="";
-    if(a.status==="DRAFT"){
+    if(a.status==="DRAFT"&&canSubmit){
       actions='<form method="post" action="/inventory-adjustments/'+Number(a.id)+'/submit"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><button>Enviar a aprobación</button></form>';
     }else if(a.status==="SUBMITTED"&&canApprove){
       actions='<div class="toolbar"><form method="post" action="/inventory-adjustments/'+Number(a.id)+'/approve"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><button>Aprobar</button></form><form method="post" action="/inventory-adjustments/'+Number(a.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><input name="reason" maxlength="500" placeholder="Motivo de rechazo" required><button class="ghost">Rechazar</button></form></div>';
@@ -1850,18 +1831,23 @@ async function inventoryAdjustmentsPage(url:URL,session:Session){
       actions='<form method="post" action="/inventory-adjustments/'+Number(a.id)+'/post"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><button>Aplicar al Kardex</button></form>';
     }
 
-    const evidenceForm=(a.status==="DRAFT"||a.status==="SUBMITTED")
+    if(a.status==="APPROVED"&&a.physicalCount&&canApprove){
+      actions+='<form method="post" action="/inventory-adjustments/'+Number(a.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><label>Motivo para repetir conteo<input name="reason" required maxlength="500"></label><button class="ghost">Rechazar conteo aprobado</button></form>';
+    }
+    const lineDetails=(Array.isArray(a.lines)?a.lines:[]).map((line:any)=>'<p>'+esc(line.sku||("Variante "+line.variantId))+' · '+(line.expectedQuantity!=null?'Físico esperado '+esc(line.expectedQuantity)+' · Físico contado '+esc(line.countedQuantity)+' · ':'')+'Diferencia '+esc(line.quantityDelta)+'</p>').join("");
+    const evidenceForm=canCreate&&(a.status==="DRAFT"||a.status==="SUBMITTED")
       ?'<details style="margin-top:12px"><summary>Agregar evidencia</summary><form method="post" action="/inventory-adjustments/'+Number(a.id)+'/evidence" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><label>Tipo<select name="evidenceType"><option>DOCUMENT</option><option>PHOTO</option><option>COUNT_SHEET</option><option>COURIER_REPORT</option><option>POLICE_REPORT_REFERENCE</option><option>OTHER</option></select></label><label>Referencia privada<input name="objectReference" maxlength="1000" required placeholder="private://..."></label><label>Descripción<input name="description" maxlength="500"></label><button>Registrar evidencia</button></form></details>'
       :"";
 
-    return '<article class="item"><div class="item-head"><div><h3>'+esc(a.requestNumber)+'</h3><div class="meta">'+esc(a.reasonCode)+' · riesgo '+esc(a.riskLevel)+' · ubicación '+Number(a.locationId)+'</div></div><span class="pill '+(a.riskLevel==="HIGH"||a.riskLevel==="CRITICAL"?'high':'')+'">'+esc(a.status)+'</span></div>'+actions+evidenceForm+'</article>';
+    return '<article class="item"><div class="item-head"><div><h3>'+esc(a.requestNumber)+'</h3><div class="meta">'+esc(a.reasonCode)+' · riesgo '+esc(a.riskLevel)+' · ubicación '+Number(a.locationId)+'</div></div><span class="pill '+(a.riskLevel==="HIGH"||a.riskLevel==="CRITICAL"?'high':'')+'">'+esc(a.status)+'</span></div>'+lineDetails+actions+evidenceForm+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay solicitudes de ajuste en esta ubicación.</div>';
 
   return shell(
     '<div class="eyebrow">Inventario</div><h1>Ajustes y merma</h1><p class="meta">Los cambios excepcionales pasan por solicitud, aprobación y posting auditable antes de modificar el Kardex.</p>'+
     notice+
     '<section class="panel" style="margin-bottom:18px"><form method="get" action="/inventory-adjustments" class="toolbar"><label>Ubicación<select name="locationId">'+locationOptions+'</select></label><button>Ver ubicación</button></form></section>'+
-    '<section class="panel" style="margin-bottom:18px"><h3>Nueva solicitud</h3><form method="post" action="/inventory-adjustments" class="actions"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Ubicación<select name="locationId">'+locationOptions+'</select></label><label>Variante<select name="variantId" required>'+variantOptions+'</select></label><label>Delta<input name="quantityDelta" type="number" step="1" required placeholder="-1 o 1"></label><label>Motivo<select name="reasonCode"><option>COUNT_VARIANCE_NEGATIVE</option><option>COUNT_VARIANCE_POSITIVE</option><option>DAMAGE</option><option>THEFT_SUSPECTED</option><option>THEFT_CONFIRMED</option><option>LOSS_IN_TRANSIT</option><option>LOST_IN_STORE</option><option>EXPIRED</option><option>CONTAMINATED</option><option>DESTRUCTION</option><option>ADMIN_CORRECTION</option><option>RECOVERY_FOUND</option><option>OTHER</option></select></label><label>Detalle<input name="reasonText" maxlength="500"></label><button>Crear solicitud</button></form></section>'+
+    countPanel+
+    (canCreate?'<section class="panel" style="margin-bottom:18px"><h3>Nueva solicitud manual</h3><form method="post" action="/inventory-adjustments" class="actions"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Ubicación<select name="locationId">'+locationOptions+'</select></label><label>Variante<select name="variantId" required>'+variantOptions+'</select></label><label>Delta<input name="quantityDelta" type="number" step="1" required placeholder="-1 o 1"></label><label>Motivo<select name="reasonCode"><option>DAMAGE</option><option>THEFT_SUSPECTED</option><option>THEFT_CONFIRMED</option><option>LOSS_IN_TRANSIT</option><option>LOST_IN_STORE</option><option>EXPIRED</option><option>CONTAMINATED</option><option>DESTRUCTION</option><option>ADMIN_CORRECTION</option><option>RECOVERY_FOUND</option><option>OTHER</option></select></label><label>Detalle<input name="reasonText" maxlength="500"></label><button>Crear solicitud</button></form></section>':'')+
     '<section class="queue">'+cards+'</section>',
     session
   );
@@ -3588,6 +3574,25 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       return redirect("/health-desk?n="+catalogResult(result,ok));
     }
 
+    if(url.pathname==="/inventory-adjustments/count"&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const locationId=Number(fd.get("locationId")||0),variantId=Number(fd.get("variantId")||0);
+      const numberField=(name:string)=>/^\d+$/.test(String(fd.get(name)||""))?Number(fd.get(name)):null;
+      const result=await api("/v1/internal/inventory-adjustments/count",{
+        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:String(fd.get("key")||""),
+        body:{locationId,variantId,expectedQuantity:numberField("expectedQuantity"),countedQuantity:numberField("countedQuantity"),
+          note:String(fd.get("note")||""),confirmed:fd.get("confirmed")==="yes"}
+      });
+      if(!result.response || result.response.status>=500){
+        const fields=["locationId","variantId","expectedQuantity","countedQuantity","note","key","confirmed"].map(k=>'<input type="hidden" name="'+k+'" value="'+esc(fd.get(k))+'">').join("");
+        return html(shell('<section class="panel"><h2>Resultado sin confirmar</h2><p>No vuelvas a contar ni crees otra solicitud hasta confirmar este envío.</p><form method="post" action="/inventory-adjustments/count"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+fields+'<button>Reintentar la misma solicitud</button></form></section>',session),503);
+      }
+      const error=String(result.body?.error||"");
+      const n=result.response.ok?"created":["count_stale","count_matches","reserved_exceeds_quantity"].includes(error)?error:"error";
+      return redirect("/inventory-adjustments?locationId="+locationId+"&variantId="+variantId+"&n="+n);
+    }
+
     if(url.pathname==="/inventory-adjustments"&&req.method==="POST"){
       const fd=await req.formData();
       if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
@@ -3619,7 +3624,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         idempotencyKey:action==="post"?"cc-m12-post-"+id:undefined,
         body:{}
       });
-      return redirect("/inventory-adjustments?locationId="+locationId+"&n="+catalogResult(result,action==="submit"?"submitted":action==="approve"?"approved":"posted"));
+      return redirect("/inventory-adjustments?locationId="+locationId+"&n="+(result.body?.error==="count_stale"?"count_stale":result.body?.error==="reserved_exceeds_quantity"?"reserved_exceeds_quantity":catalogResult(result,action==="submit"?"submitted":action==="approve"?"approved":"posted")));
     }
 
     const adjustmentReject=url.pathname.match(/^\/inventory-adjustments\/(\d+)\/reject$/);
