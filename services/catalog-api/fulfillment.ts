@@ -125,7 +125,7 @@ async function ensureCodCollection(tx: DB, fulfillmentId: number, orderId: numbe
 async function loadFulfillment(db: DB, id: number) {
   const rows = await db`
     SELECT
-      f.id, f.public_token, f.order_id, o.order_number, o.status AS order_status,
+      f.id, f.public_token, f.order_id, o.order_number, o.status AS order_status, o.grand_total_minor,
       f.type, f.status, f.provider, f.tracking_reference,
       f.department, f.municipality, f.address_line, f.address_reference,
       f.recipient_name, f.recipient_phone,
@@ -159,6 +159,7 @@ async function loadFulfillment(db: DB, id: number) {
     orderId: Number(row.order_id),
     orderNumber: row.order_number,
     orderStatus: row.order_status,
+    orderTotalMinor: Number(row.grand_total_minor),
     type: row.type,
     status: row.status,
     provider: row.provider,
@@ -415,9 +416,9 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
   const orderToken = clean(body?.orderToken, 80);
   const type = clean(body?.type, 32).toUpperCase();
   const department = type === "STORE_PICKUP" ? null : normalizeDepartment(body?.department, clean);
-  const municipality = clean(body?.municipality, 120) || null;
-  const addressLine = clean(body?.addressLine, 500) || null;
-  const addressReference = clean(body?.addressReference, 500) || null;
+  const municipality = type === "STORE_PICKUP" ? null : clean(body?.municipality, 120) || null;
+  const addressLine = type === "STORE_PICKUP" ? null : clean(body?.addressLine, 500) || null;
+  const addressReference = type === "STORE_PICKUP" ? null : clean(body?.addressReference, 500) || null;
   const recipientName = clean(body?.recipientName, 120) || null;
   const recipientPhone = clean(body?.recipientPhone, 80) || null;
 

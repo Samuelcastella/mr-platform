@@ -288,7 +288,11 @@ function productView(id){
  <div class="product-actions"><label for="qty"><b>Cantidad</b></label>
  <select id="qty" class="qty" aria-label="Cantidad" disabled><option value="">—</option></select>
  <button id="addVariantButton" class="primary" style="background:#111;color:#fff" disabled onclick="addQty('${escapeHTML(p.id)}')">Agregar al carrito</button></div>
- <div class="delivery"><b>Entrega en Honduras</b><span>Opciones de entrega y retiro se calculan al confirmar el pedido.</span></div>
+ <div class="delivery">
+ <label for="previewDepartment"><b>Calcula tu envío</b></label>
+ <select id="previewDepartment" class="qty" onchange="loadDeliveryOptions(true)">
+ <option value="">Seleccionar departamento</option>${HN_DEPARTMENTS.map(x=>`<option>${x}</option>`).join('')}</select>
+ <span id="previewQuote" role="status">Retiro en tienda sin costo de envío.</span></div>
  <div class="product-help"><button class="small" onclick="openIntentFromProduct('product_request')">Consultar o solicitar</button><button class="small" onclick="openRestock('${escapeHTML(p.id)}')">Avisarme cuando esté disponible</button><button class="small" onclick="openIntentFromProduct('support')">Necesito ayuda</button></div></section>`;
 }
 function openRestock(id){
@@ -358,31 +362,156 @@ function cartView(){
 }
 const HN_DEPARTMENTS=['Atlántida','Choluteca','Colón','Comayagua','Copán','Cortés','El Paraíso','Francisco Morazán','Gracias a Dios','Intibucá','Islas de la Bahía','La Paz','Lempira','Ocotepeque','Olancho','Santa Bárbara','Valle','Yoro'];
 function paymentLabel(v){return ({CASH:'Efectivo',BANK_TRANSFER:'Transferencia bancaria',CASH_ON_DELIVERY:'Pago contra entrega'})[v]||v}
-function deliveryQuote(){try{return JSON.parse(sessionStorage.mrDeliveryQuote||'null')}catch{return null}}
-async function loadDeliveryOptions(){let department=document.querySelector('#department')?.value,box=document.querySelector('#deliveryQuote');if(!department){sessionStorage.removeItem('mrDeliveryQuote');if(box)box.textContent='Selecciona un departamento para consultar entrega.';return}if(box)box.textContent='Consultando tarifa y tiempo estimado…';try{let r=await fetch('/api/v1/fulfillment/options?department='+encodeURIComponent(department)),j=await r.json();if(!r.ok)throw new Error(j.error||'quote_failed');let option=(j.options||[]).find(x=>!x.quoteRequired)||(j.options||[])[0];if(!option)throw new Error('quote_missing');sessionStorage.mrDeliveryQuote=JSON.stringify(option);if(box){box.textContent=option.quoteRequired?'Cotización por confirmar para '+department+'. La compra con entrega no se confirmará hasta configurar una tarifa.':'Entrega estimada: '+option.etaMinDays+(option.etaMaxDays!==option.etaMinDays?'–'+option.etaMaxDays:'')+' días · Envío '+money(Number(option.shippingMinor||0)/100,option.currency||'HNL')}}catch{sessionStorage.removeItem('mrDeliveryQuote');if(box)box.textContent='No se pudo consultar la entrega en este momento.'}}
-function reviewOrder(){if(!cartReady()){announce('Selecciona variantes válidas en el carrito');go('cart');return}let name=document.querySelector('#name')?.value.trim(),phone=document.querySelector('#phone')?.value.trim(),delivery=document.querySelector('#delivery')?.value,payment=document.querySelector('#payment')?.value,address=document.querySelector('#address')?.value.trim()||'',reference=document.querySelector('#reference')?.value.trim()||'',department=document.querySelector('#department')?.value||'',municipality=document.querySelector('#municipality')?.value.trim()||'',transferReference=document.querySelector('#transferReference')?.value.trim()||'',transferNote=document.querySelector('#transferNote')?.value.trim()||'',quote=deliveryQuote(),home=delivery==='Entrega a domicilio';if(!name||!phone||!delivery||!payment||(home&&(!address||!department||!municipality))){announce('Completa los campos obligatorios');return}if(payment==='CASH_ON_DELIVERY'&&!home){announce('El pago contra entrega requiere entrega a domicilio');return}if(home&&(!quote||quote.quoteRequired)){announce('La tarifa de entrega para ese departamento todavía requiere cotización');return}sessionStorage.mrCheckout=JSON.stringify({name,phone,delivery,payment,address,reference,department,municipality,fulfillmentType:home?(quote.type||'COURIER'):'STORE_PICKUP',deliveryQuote:quote,transferReference,transferNote});go('review')}
-function deliveryFields(){let v=document.querySelector('#delivery')?.value,box=document.querySelector('#addressFields'),quote=document.querySelector('#deliveryQuote');if(!box)return;let home=v==='Entrega a domicilio';box.hidden=!home;if(!home){sessionStorage.mrDeliveryQuote=JSON.stringify({type:'STORE_PICKUP',provider:'MR',shippingMinor:0,currency:'HNL',etaMinDays:0,etaMaxDays:0,quoteRequired:false});if(quote)quote.textContent='Retiro en tienda · sin costo de envío.'}else{sessionStorage.removeItem('mrDeliveryQuote');loadDeliveryOptions()}let a=box.querySelector('#address'),m=box.querySelector('#municipality');if(a)a.required=home;if(m)m.required=home}
+function deliveryQuote(){
+ try{return JSON.parse(sessionStorage.mrDeliveryQuote||'null')}catch{return null}
+}
+const pickupQuote=()=>({type:'STORE_PICKUP',shippingMinor:0,currency:'HNL',etaMinDays:0,etaMaxDays:0,quoteRequired:false});
+let checkoutRequest=0,previewRequest=0;
+function validRate(q){
+ return q && ['COURIER','LOCAL_DELIVERY'].includes(q.type) && !q.quoteRequired && q.currency==='HNL' &&
+  [q.shippingMinor,q.etaMinDays,q.etaMaxDays].every(n=>Number.isSafeInteger(n)&&n>=0) && q.etaMaxDays>=q.etaMinDays;
+}
+function rateLabel(q){
+ const days=q.etaMinDays===q.etaMaxDays?q.etaMinDays:q.etaMinDays+'–'+q.etaMaxDays;
+ return 'Envío '+money(q.shippingMinor/100,q.currency)+' · '+days+(days===1?' día estimado':' días estimados');
+}
+async function loadDeliveryOptions(preview=false){
+ const current=preview?++previewRequest:++checkoutRequest;
+ const field=document.querySelector(preview?'#previewDepartment':'#department');
+ const box=document.querySelector(preview?'#previewQuote':'#deliveryQuote');
+ const department=field?.value;
+ if(!preview)sessionStorage.removeItem('mrDeliveryQuote');
+ if(!box)return;
+ const active=()=>box.isConnected && field.value===department && (preview
+  ? current===previewRequest
+  : current===checkoutRequest && document.querySelector('#delivery')?.value==='Entrega a domicilio');
+ if(!department){box.textContent='Selecciona un departamento para consultar entrega.';return}
+ box.textContent='Consultando tarifa y tiempo estimado…';
+ try{
+  const r=await fetch('/api/v1/fulfillment/options?department='+encodeURIComponent(department));
+  const j=await r.json();
+  if(!active())return;
+  if(!r.ok||j.department!==department||!Array.isArray(j.options))throw new Error('quote_invalid');
+  const option=j.options.find(validRate);
+  if(!option){box.textContent='Cotización por confirmar para '+department+'.';return}
+  if(!preview)sessionStorage.mrDeliveryQuote=JSON.stringify({...option,department});
+  box.textContent=rateLabel(option);
+ }catch{
+  if(active())box.textContent='No se pudo consultar la entrega. Vuelve a seleccionar el departamento.';
+ }
+}
+function reviewOrder(){
+ if(!cartReady()){announce('Selecciona variantes válidas en el carrito');go('cart');return}
+ const value=id=>document.querySelector('#'+id)?.value.trim()||'';
+ const name=value('name'),phone=value('phone'),delivery=value('delivery'),payment=value('payment');
+ const home=delivery==='Entrega a domicilio';
+ const destination=home?{address:value('address'),reference:value('reference'),department:value('department'),municipality:value('municipality')}:{};
+ if(!name||!phone||!delivery||!payment||(home&&(!destination.address||!destination.department||!destination.municipality))){
+  announce('Completa los campos obligatorios');return
+ }
+ if(payment==='CASH_ON_DELIVERY'&&!home){announce('El pago contra entrega requiere entrega a domicilio');return}
+ const quote=home?deliveryQuote():pickupQuote();
+ if(home&&(!validRate(quote)||quote.department!==destination.department)){
+  announce('La tarifa de entrega para ese departamento todavía requiere cotización');return
+ }
+ sessionStorage.mrCheckout=JSON.stringify({name,phone,delivery,payment,...destination,fulfillmentType:quote.type,
+  deliveryQuote:quote,transferReference:value('transferReference'),transferNote:value('transferNote'),
+  items:orderItemsFromCart(),reviewedTotalMinor:cartMinor()+quote.shippingMinor});
+ go('review');
+}
+function deliveryFields(){
+ const home=document.querySelector('#delivery')?.value==='Entrega a domicilio';
+ const box=document.querySelector('#addressFields');
+ checkoutRequest++;
+ sessionStorage.removeItem('mrDeliveryQuote');
+ sessionStorage.removeItem('mrCheckout');
+ box.hidden=!home;
+ for(const id of ['department','municipality','address','reference']){
+  const field=document.querySelector('#'+id);
+  field.required=home&&id!=='reference';
+  if(!home)field.value='';
+ }
+ if(home)loadDeliveryOptions();
+ else document.querySelector('#deliveryQuote').textContent='Retiro en tienda · sin costo de envío.';
+}
+function cartMinor(){return cart().reduce((sum,x)=>sum+Math.round(linePrice(x)*100)*x.q,0)}
 function paymentFields(){let v=document.querySelector('#payment')?.value,box=document.querySelector('#transferFields');if(box)box.hidden=v!=='BANK_TRANSFER'}
-function checkoutView(){trackEvent('checkout_start',{});let c=cart();if(c.length&&!cartReady())return '<div class="panel empty"><h2>Revisa las variantes del carrito</h2><p>Selecciona talla y color con unidades disponibles antes de continuar.</p><button class="primary" onclick="go(\'cart\')">Volver al carrito</button></div>';if(!c.length)return '<div class="panel empty"><h2>No hay productos para comprar</h2><button class="small" onclick="go(\'catalog\')">Ver catálogo</button></div>';let estimate=c.reduce((s,x)=>s+linePrice(x)*x.q,0),departments=HN_DEPARTMENTS.map(x=>'<option value="'+x+'">'+x+'</option>').join('');return '<section class="panel"><div class="eyebrow">Checkout</div><h2>Finalizar pedido</h2><form onsubmit="event.preventDefault();reviewOrder()"><div class="form-grid"><div class="field"><label for="name">Nombre completo</label><input id="name" required autocomplete="name"></div><div class="field"><label for="phone">Teléfono</label><input id="phone" required inputmode="tel" autocomplete="tel"></div><div class="field full"><label for="delivery">Entrega</label><select id="delivery" required onchange="deliveryFields()"><option value="">Seleccionar</option><option>Retiro en tienda</option><option>Entrega a domicilio</option></select></div><div id="addressFields" class="field full" hidden><label for="department">Departamento</label><select id="department" onchange="loadDeliveryOptions()"><option value="">Seleccionar departamento</option>'+departments+'</select><label for="municipality">Municipio / ciudad</label><input id="municipality" maxlength="120"><label for="address">Dirección de entrega</label><input id="address" autocomplete="street-address"><label for="reference">Referencia descriptiva</label><input id="reference" autocomplete="address-line2"><div id="deliveryQuote" class="delivery">Selecciona un departamento para consultar entrega.</div></div><div class="field full"><label for="payment">Método de pago</label><select id="payment" required onchange="paymentFields()"><option value="">Seleccionar</option><option value="CASH">Efectivo</option><option value="BANK_TRANSFER">Transferencia bancaria</option><option value="CASH_ON_DELIVERY">Pago contra entrega</option></select></div><div id="transferFields" class="field full" hidden><label for="transferReference">Referencia de transferencia</label><input id="transferReference" maxlength="160" placeholder="Opcional; será verificada antes de marcar el pago como recibido"><label for="transferNote">Nota</label><input id="transferNote" maxlength="500" placeholder="Opcional"></div></div><div class="summary"><div class="row"><b>Estimado del carrito</b><b>'+money(estimate)+'</b></div><p>El total final, incluyendo la tarifa configurada de entrega, se fija en el servidor.</p></div><div class="product-actions"><button type="button" class="small" onclick="go(\'cart\')">Volver al carrito</button><button class="primary" style="background:#111;color:#fff">Revisar pedido</button></div></form></section>'}
+function checkoutView(){checkoutRequest++;sessionStorage.removeItem('mrDeliveryQuote');trackEvent('checkout_start',{});let c=cart();if(c.length&&!cartReady())return '<div class="panel empty"><h2>Revisa las variantes del carrito</h2><p>Selecciona talla y color con unidades disponibles antes de continuar.</p><button class="primary" onclick="go(\'cart\')">Volver al carrito</button></div>';if(!c.length)return '<div class="panel empty"><h2>No hay productos para comprar</h2><button class="small" onclick="go(\'catalog\')">Ver catálogo</button></div>';let estimate=c.reduce((s,x)=>s+linePrice(x)*x.q,0),departments=HN_DEPARTMENTS.map(x=>'<option value="'+x+'">'+x+'</option>').join('');return '<section class="panel"><div class="eyebrow">Checkout</div><h2>Finalizar pedido</h2><form onsubmit="event.preventDefault();reviewOrder()"><div class="form-grid"><div class="field"><label for="name">Nombre completo</label><input id="name" required autocomplete="name"></div><div class="field"><label for="phone">Teléfono</label><input id="phone" required inputmode="tel" autocomplete="tel"></div><div class="field full"><label for="delivery">Entrega</label><select id="delivery" required onchange="deliveryFields()"><option value="">Seleccionar</option><option>Retiro en tienda</option><option>Entrega a domicilio</option></select></div><div id="addressFields" class="field full" hidden><label for="department">Departamento</label><select id="department" onchange="loadDeliveryOptions()"><option value="">Seleccionar departamento</option>'+departments+'</select><label for="municipality">Municipio / ciudad</label><input id="municipality" maxlength="120"><label for="address">Dirección de entrega</label><input id="address" autocomplete="street-address"><label for="reference">Referencia descriptiva</label><input id="reference" autocomplete="address-line2"><div id="deliveryQuote" class="delivery" role="status">Selecciona un departamento para consultar entrega.</div></div><div class="field full"><label for="payment">Método de pago</label><select id="payment" required onchange="paymentFields()"><option value="">Seleccionar</option><option value="CASH">Efectivo</option><option value="BANK_TRANSFER">Transferencia bancaria</option><option value="CASH_ON_DELIVERY">Pago contra entrega</option></select></div><div id="transferFields" class="field full" hidden><label for="transferReference">Referencia de transferencia</label><input id="transferReference" maxlength="160" placeholder="Opcional; será verificada antes de marcar el pago como recibido"><label for="transferNote">Nota</label><input id="transferNote" maxlength="500" placeholder="Opcional"></div></div><div class="summary"><div class="row"><b>Estimado del carrito</b><b>'+money(estimate)+'</b></div><p>El total final, incluyendo la tarifa configurada de entrega, se fija en el servidor.</p></div><div class="product-actions"><button type="button" class="small" onclick="go(\'cart\')">Volver al carrito</button><button class="primary" style="background:#111;color:#fff">Revisar pedido</button></div></form></section>'}
 function reviewView(){
  let d;try{d=JSON.parse(sessionStorage.mrCheckout||'null')}catch{}
  let c=cart();
  if(!d||!c.length)return '<div class="panel empty"><h2>Pedido no disponible</h2><button class="small" onclick="go(\'checkout\')">Volver al checkout</button></div>';
  if(!cartReady())return '<div class="panel empty"><h2>Revisa tu carrito</h2><p>Una variante está agotada o sin seleccionar.</p><button class="primary" onclick="go(\'cart\')">Elegir variantes</button></div>';
- let estimate=0,lines=c.map(x=>{let p=products.find(y=>y.id===x.id),v=variantFor(p,x),unit=linePrice(x);estimate+=unit*x.q;return `<div class="row cart-line"><span>${escapeHTML(p.name)} · ${escapeHTML(variantLabel(v))} × ${x.q}</span><b>${money(unit*x.q,v.currency||p.currency)}</b></div>`}).join(''),q=d.deliveryQuote||{};
+ let estimate=0,lines=c.map(x=>{let p=products.find(y=>y.id===x.id),v=variantFor(p,x),unit=(d.updatedPrices?.[x.variantId]??Math.round(linePrice(x)*100))/100;estimate+=Math.round(unit*100)*x.q;return `<div class="row cart-line"><span>${escapeHTML(p.name)} · ${escapeHTML(variantLabel(v))} × ${x.q}</span><b>${money(unit*x.q,v.currency||p.currency)}</b></div>`}).join(''),q=d.deliveryQuote||pickupQuote();
+ if(d.delivery==='Entrega a domicilio'&&(!validRate(q)||q.department!==d.department))return simple('Revisa tu entrega','Vuelve al carrito para consultar el envío.');
+ const total=d.reviewedTotalMinor??estimate+q.shippingMinor;
  return `<section class="panel"><div class="eyebrow">Revisión</div><h2>Confirma tu pedido</h2>
+ ${d.changed?'<p role="alert">El precio o el plazo cambió. Revisa los nuevos datos antes de confirmar.</p>':''}
  <p><b>${escapeHTML(d.name)}</b> · ${escapeHTML(d.phone)}</p>
- <p>Entrega: ${escapeHTML(d.delivery)}${d.department?' · '+escapeHTML(d.department)+' · '+escapeHTML(d.municipality):''} · Pago: ${escapeHTML(paymentLabel(d.payment))}</p>
- ${d.address?'<p><b>Dirección:</b> '+escapeHTML(d.address)+(d.reference?' · '+escapeHTML(d.reference):'')+'</p>':''}
- ${d.delivery==='Entrega a domicilio'?`<p><b>Envío configurado:</b> ${money(Number(q.shippingMinor||0)/100,q.currency||'HNL')} · ${Number(q.etaMinDays)}–${Number(q.etaMaxDays)} días estimados</p>`:'<p><b>Retiro en tienda</b> · sin costo de envío</p>'}
+ <p>Entrega: ${escapeHTML(d.delivery)}${d.delivery==='Entrega a domicilio'&&d.department?' · '+escapeHTML(d.department)+' · '+escapeHTML(d.municipality):''} · Pago: ${escapeHTML(paymentLabel(d.payment))}</p>
+ ${d.delivery==='Entrega a domicilio'&&d.address?'<p><b>Dirección:</b> '+escapeHTML(d.address)+(d.reference?' · '+escapeHTML(d.reference):'')+'</p>':''}
+ ${d.delivery==='Entrega a domicilio'?`<p id="reviewShipping">${rateLabel(q)}</p>`:'<p><b>Retiro en tienda</b> · sin costo de envío</p>'}
  ${d.payment==='BANK_TRANSFER'&&d.transferReference?'<p><b>Referencia informada:</b> '+escapeHTML(d.transferReference)+' <small>(pendiente de verificación)</small></p>':''}
- ${lines}<div class="checkout"><div><div class="meta">Estimado visual de productos</div><h2>${money(estimate)}</h2><p>La orden, envío y pago se fijan en el servidor.</p></div>
- <button class="primary" style="background:#111;color:#fff" onclick="confirmOrder()">Crear orden, entrega y checkout</button></div></section>`;
+ ${lines}<div class="summary">
+ <div class="row"><span>Productos</span><b>${money(estimate/100)}</b></div>
+ <div class="row"><span>Envío</span><b>${money(q.shippingMinor/100)}</b></div>
+ <div class="row"><strong>Total del pedido</strong><strong id="reviewTotal">${money(total/100)}</strong></div></div>
+ <div class="checkout"><button class="primary" style="background:#111;color:#fff" onclick="confirmOrder()">${d.changed?'Aceptar cambios y confirmar':'Confirmar pedido'}</button></div></section>`;
 }
-function successView(){let o,co,ff;try{o=JSON.parse(sessionStorage.mrLastOrder||'null');co=JSON.parse(sessionStorage.mrLastCheckout||'null');ff=JSON.parse(sessionStorage.mrLastFulfillment||'null')}catch{};if(!o)return '<div class="panel empty"><h2>Pedido confirmado</h2><button class="small" onclick="go(\'orders\')">Ver pedidos</button></div>';return '<section class="panel empty"><div class="eyebrow">Confirmación</div><h2>¡Pedido recibido!</h2><p>Tu número de pedido es <b>'+(o.orderNumber||o.id)+'</b>.</p><p>Orden: <span class="badge">'+(co?.orderStatus||o.status)+'</span></p>'+(co?'<p>Pago: <b>'+paymentLabel(co.paymentMethod)+'</b> · <span class="badge">'+(co.payment?.status||'PENDING')+'</span></p>':'')+(ff?'<p>Entrega: <b>'+ff.type+'</b> · <span class="badge">'+ff.status+'</span></p><p>'+(ff.destination?.department?ff.destination.department+' · ':'')+(ff.quote?.etaMaxDays!=null?'estimado '+ff.quote.etaMinDays+(ff.quote.etaMaxDays!==ff.quote.etaMinDays?'–'+ff.quote.etaMaxDays:'')+' días':'seguimiento disponible')+'</p>':'')+'<p>Orden, pago y entrega mantienen estados independientes.</p><div class="product-actions" style="justify-content:center"><button class="primary" style="background:#111;color:#fff" onclick="go(\'orders\')">Seguir pedido</button><button class="small" onclick="go(\'catalog\')">Seguir comprando</button></div></section>'}
+function successView(){let o,co,ff;try{o=JSON.parse(sessionStorage.mrLastOrder||'null');co=JSON.parse(sessionStorage.mrLastCheckout||'null');ff=JSON.parse(sessionStorage.mrLastFulfillment||'null')}catch{};if(!o)return '<div class="panel empty"><h2>Pedido confirmado</h2><button class="small" onclick="go(\'orders\')">Ver pedidos</button></div>';return '<section class="panel empty"><div class="eyebrow">Confirmación</div><h2>¡Pedido recibido!</h2><p>Tu número de pedido es <b>'+(o.orderNumber||o.id)+'</b>.</p><p>Orden: <span class="badge">'+(co?.orderStatus||o.status)+'</span></p>'+(co?'<p>Total del pedido <b id="confirmedTotal">'+money(co.amountMinor/100,co.currency)+'</b></p><p>Pago: <b>'+paymentLabel(co.paymentMethod)+'</b> · <span class="badge">'+(co.payment?.status||'PENDING')+'</span></p>':'')+(ff?'<p>Entrega: <b>'+ff.type+'</b> · <span class="badge">'+ff.status+'</span></p><p>'+(ff.destination?.department?ff.destination.department+' · ':'')+(ff.quote?.etaMaxDays!=null?'estimado '+ff.quote.etaMinDays+(ff.quote.etaMaxDays!==ff.quote.etaMinDays?'–'+ff.quote.etaMaxDays:'')+' días':'seguimiento disponible')+'</p>':'')+'<p>Orden, pago y entrega mantienen estados independientes.</p><div class="product-actions" style="justify-content:center"><button class="primary" style="background:#111;color:#fff" onclick="go(\'orders\')">Seguir pedido</button><button class="small" onclick="go(\'catalog\')">Seguir comprando</button></div></section>'}
 function orderRefs(){try{const r=JSON.parse(localStorage.mrOrderRefs||'[]');return Array.isArray(r)?r:[]}catch{return[]}}
 function saveOrderRefs(r){localStorage.mrOrderRefs=JSON.stringify(r.slice(0,50))}
-async function confirmOrder(){let d={};try{d=JSON.parse(sessionStorage.mrCheckout||'{}')}catch{};if(!cartReady()){announce('Selecciona las variantes exactas y comprueba existencias antes de confirmar');go('cart');return}let items=cart(),payloadItems=orderItemsFromCart();let orderKey=sessionStorage.mrOrderIdempotency;if(!orderKey){orderKey=(crypto.randomUUID?crypto.randomUUID():'mr-order-'+Date.now());sessionStorage.mrOrderIdempotency=orderKey}let fulfillmentKey=sessionStorage.mrFulfillmentIdempotency;if(!fulfillmentKey){fulfillmentKey=(crypto.randomUUID?crypto.randomUUID():'mr-fulfillment-'+Date.now());sessionStorage.mrFulfillmentIdempotency=fulfillmentKey}let checkoutKey=sessionStorage.mrCheckoutIdempotency;if(!checkoutKey){checkoutKey=(crypto.randomUUID?crypto.randomUUID():'mr-checkout-'+Date.now());sessionStorage.mrCheckoutIdempotency=checkoutKey}announce('Registrando orden, entrega y checkout…');try{let r=await fetch('/api/v1/orders',{method:'POST',headers:{'content-type':'application/json','idempotency-key':orderKey},body:JSON.stringify({channel:'WEB',customer:{name:d.name||null,phone:d.phone||null},items:payloadItems})}),j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'order_failed');let o=j.order;let fr=await fetch('/api/v1/fulfillments',{method:'POST',headers:{'content-type':'application/json','idempotency-key':fulfillmentKey},body:JSON.stringify({orderId:o.id,orderToken:o.token,type:d.fulfillmentType||'STORE_PICKUP',department:d.department||null,municipality:d.municipality||null,addressLine:d.address||null,addressReference:d.reference||null,recipientName:d.name||null,recipientPhone:d.phone||null})}),fj=await fr.json().catch(()=>({}));if(!fr.ok)throw new Error(fj.error||'fulfillment_failed');let ff=fj.fulfillment;let cr=await fetch('/api/v1/checkouts',{method:'POST',headers:{'content-type':'application/json','idempotency-key':checkoutKey},body:JSON.stringify({orderId:o.id,orderToken:o.token,paymentMethod:d.payment,evidence:{reference:d.transferReference||null,note:d.transferNote||null}})}),cj=await cr.json().catch(()=>({}));if(!cr.ok)throw new Error(cj.error||'checkout_failed');let co=cj.checkout;o.status=co.orderStatus;let refs=orderRefs().filter(x=>String(x.id)!==String(o.id));refs.unshift({id:o.id,token:o.token,orderNumber:o.orderNumber,status:co.orderStatus,createdAt:o.createdAt,grandTotalMinor:co.amountMinor,currency:co.currency,checkoutId:co.id,checkoutToken:co.token,paymentMethod:co.paymentMethod,paymentStatus:co.payment?.status||'PENDING',fulfillmentId:ff.id,fulfillmentToken:ff.token,fulfillmentStatus:ff.status,fulfillmentType:ff.type,department:ff.destination?.department||null});saveOrderRefs(refs);sessionStorage.mrLastOrder=JSON.stringify(o);sessionStorage.mrLastCheckout=JSON.stringify(co);sessionStorage.mrLastFulfillment=JSON.stringify(ff);localStorage.removeItem('mrCart');sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');sessionStorage.removeItem('mrOrderIdempotency');sessionStorage.removeItem('mrFulfillmentIdempotency');sessionStorage.removeItem('mrCheckoutIdempotency');count();announce('Pedido '+(o.orderNumber||o.id)+' confirmado');setTimeout(()=>go('success'),350)}catch(e){announce('No se pudo completar la orden. Puedes reintentar sin duplicar la operación.')}}
+let submitting=false;
+async function confirmOrder(){
+ if(submitting)return;
+ let d;
+ try{d=JSON.parse(sessionStorage.mrCheckout||'null')}catch{}
+ if(!cartReady()){announce('Selecciona las variantes exactas y comprueba existencias antes de confirmar');go('cart');return}
+ const payloadItems=orderItemsFromCart(),home=d?.delivery==='Entrega a domicilio';
+ if(!d || !Number.isSafeInteger(d.reviewedTotalMinor) || JSON.stringify(d.items)!==JSON.stringify(payloadItems) ||
+     (home&&(!validRate(d.deliveryQuote)||d.deliveryQuote.department!==d.department))){
+  announce('Revisa nuevamente la entrega y los productos.');go('checkout');return
+ }
+ const button=document.querySelector('button[onclick="confirmOrder()"]');
+ submitting=true;
+ if(button)button.disabled=true;
+ const post=async(path,key,body)=>{
+  const id=sessionStorage[key]||(sessionStorage[key]=crypto.randomUUID());
+  const r=await fetch('/api/v1/'+path,{method:'POST',headers:{'content-type':'application/json','idempotency-key':id},body:JSON.stringify(body)});
+  const result=await r.json();
+  if(!r.ok)throw new Error(result.error||'request_failed');
+  return result;
+ };
+ try{
+  announce('Verificando tu pedido…');
+  const {order:o}=await post('orders','mrOrderIdempotency',{channel:'WEB',customer:{name:d.name,phone:d.phone},items:payloadItems});
+  const destination=home?{department:d.department,municipality:d.municipality,addressLine:d.address,addressReference:d.reference||null}:{};
+  const {fulfillment:ff}=await post('fulfillments','mrFulfillmentIdempotency',{
+   orderId:o.id,orderToken:o.token,type:home?d.deliveryQuote.type:'STORE_PICKUP',...destination,recipientName:d.name,recipientPhone:d.phone
+  });
+  const q=ff.quote;
+  if(!Number.isSafeInteger(ff.orderTotalMinor)||ff.orderTotalMinor<0||q?.currency!=='HNL'||
+     (home?(!validRate({...q,type:ff.type})||ff.destination?.department!==d.department||ff.type!==d.deliveryQuote.type)
+          :(ff.type!=='STORE_PICKUP'||q.shippingMinor!==0)))throw new Error('invalid_quote');
+  const changed=ff.orderTotalMinor!==d.reviewedTotalMinor||['shippingMinor','etaMinDays','etaMaxDays'].some(k=>q[k]!==d.deliveryQuote[k]);
+  if(changed){
+   d.deliveryQuote={...d.deliveryQuote,...q};
+   d.reviewedTotalMinor=ff.orderTotalMinor;
+   d.updatedPrices=Object.fromEntries(o.items.map(line=>[line.variantId,line.unitPriceMinor]));
+   d.changed=true;
+   sessionStorage.mrCheckout=JSON.stringify(d);
+   render();
+   announce('La cotización cambió. Revisa el nuevo total antes de confirmar.');
+   return;
+  }
+  const {checkout:co}=await post('checkouts','mrCheckoutIdempotency',{
+   orderId:o.id,orderToken:o.token,paymentMethod:d.payment,reviewedTotalMinor:d.reviewedTotalMinor,
+   evidence:{reference:d.transferReference||null,note:d.transferNote||null}
+  });
+o.status=co.orderStatus;let refs=orderRefs().filter(x=>String(x.id)!==String(o.id));refs.unshift({id:o.id,token:o.token,orderNumber:o.orderNumber,status:co.orderStatus,createdAt:o.createdAt,grandTotalMinor:co.amountMinor,currency:co.currency,checkoutId:co.id,checkoutToken:co.token,paymentMethod:co.paymentMethod,paymentStatus:co.payment?.status||'PENDING',fulfillmentId:ff.id,fulfillmentToken:ff.token,fulfillmentStatus:ff.status,fulfillmentType:ff.type,department:ff.destination?.department||null});saveOrderRefs(refs);sessionStorage.mrLastOrder=JSON.stringify(o);sessionStorage.mrLastCheckout=JSON.stringify(co);sessionStorage.mrLastFulfillment=JSON.stringify(ff);localStorage.removeItem('mrCart');sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');sessionStorage.removeItem('mrOrderIdempotency');sessionStorage.removeItem('mrFulfillmentIdempotency');sessionStorage.removeItem('mrCheckoutIdempotency');count();announce('Pedido '+(o.orderNumber||o.id)+' confirmado');setTimeout(()=>go('success'),350)}catch(e){
+  announce(e.message==='review_total_changed'?'El total cambió. Vuelve a confirmar para revisarlo.':'No se pudo completar la orden. Puedes reintentar sin duplicar la operación.')
+ }finally{submitting=false;if(button)button.disabled=false}
+}
 function ordersView(){let refs=orderRefs();setTimeout(()=>refreshOrders(),0);if(!refs.length)return '<div class="panel empty"><h2>Aún no tienes pedidos</h2><p>Cuando confirmes una compra aparecerá aquí.</p><button class="small" onclick="go(\'catalog\')">Explorar catálogo</button></div>';return '<section><div class="head"><div><div class="eyebrow">Pedidos</div><h2>Seguimiento de compras</h2><p>Consulta aquí el estado de tu pedido, pago y entrega.</p></div><button class="small" onclick="refreshOrders(true)">Actualizar</button></div>'+refs.map(o=>'<article class="panel" style="margin-bottom:14px"><div class="row"><div><div class="meta">Pedido</div><h3 style="margin:4px 0">'+(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+(o.status||'Consultando…')+'</span></div><p>'+(o.createdAt?new Date(o.createdAt).toLocaleDateString('es-HN',{year:'numeric',month:'short',day:'numeric'}):'')+'</p><div class="row"><span>'+(o.paymentMethod?paymentLabel(o.paymentMethod)+' · Pago '+(o.paymentStatus||'PENDING'):'Pago por consultar')+'</span><b>'+(o.grandTotalMinor!=null?money(Number(o.grandTotalMinor)/100,o.currency||'HNL'):'—')+'</b></div><p><b>Entrega:</b> '+(o.fulfillmentStatus||'Por consultar')+(o.department?' · '+o.department:'')+'</p></article>').join('')+'</section>'}
 async function refreshOrders(verbose=false){let refs=orderRefs();if(!refs.length)return;let changed=false;await Promise.all(refs.map(async x=>{try{let r=await fetch('/api/v1/orders/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token));if(r.ok){let j=await r.json();if(j.order){x.status=j.order.status;x.orderNumber=j.order.orderNumber;x.createdAt=j.order.createdAt;changed=true}}if(x.checkoutId&&x.checkoutToken){let cr=await fetch('/api/v1/checkouts/'+encodeURIComponent(x.checkoutId)+'?token='+encodeURIComponent(x.checkoutToken));if(cr.ok){let cj=await cr.json(),co=cj.checkout;if(co){x.grandTotalMinor=co.amountMinor;x.currency=co.currency;x.paymentMethod=co.paymentMethod;x.paymentStatus=co.payment?.status||x.paymentStatus;changed=true}}}if(x.fulfillmentId&&x.fulfillmentToken){let fr=await fetch('/api/v1/fulfillments/'+encodeURIComponent(x.fulfillmentId)+'?token='+encodeURIComponent(x.fulfillmentToken));if(fr.ok){let fj=await fr.json(),ff=fj.fulfillment;if(ff){x.fulfillmentStatus=ff.status;x.fulfillmentType=ff.type;x.department=ff.destination?.department||x.department;changed=true}}}}catch{}}));if(changed){saveOrderRefs(refs);if((location.hash||'').includes('/orders'))render()}if(verbose)announce(changed?'Pedidos actualizados':'No se pudieron actualizar los pedidos')}
 function toggleOrder(i,b){}

@@ -152,29 +152,73 @@ const run = code => vm.runInContext(code, context);
   run("chooseCartVariant('c1:12','11')");
   assert.equal(run('cart().length'),2);
   assert.match(run('reviewView()'), /Pedido no disponible/);
-  run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH'})");
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH',deliveryQuote:pickupQuote(),items:orderItemsFromCart(),reviewedTotalMinor:cartMinor()})");
   assert.match(run('reviewView()'), /L · Negro/);
 
 
   // The real checkout code must post the customer's exact chosen variant IDs.
-  const savedCart = run('localStorage.mrCart'), postedOrders = [];
+  const savedCart = run('localStorage.mrCart'), postedOrders = [], requestsSent = [];
   context.fetch = async (url, options = {}) => {
+    requestsSent.push(url);
     if (url === '/api/v1/orders') {
       postedOrders.push(JSON.parse(options.body));
       return { ok:true, json:async()=>({order:{id:88,token:'order-88',orderNumber:'MR-88',status:'PENDING_CONFIRMATION',createdAt:'2026-10-21T10:00:00Z'}}) };
     }
     if (url === '/api/v1/fulfillments')
-      return { ok:true, json:async()=>({fulfillment:{id:77,token:'ful-77',type:'STORE_PICKUP',status:'PENDING',destination:{}}}) };
+      return { ok:true, json:async()=>({fulfillment:{id:77,token:'ful-77',type:'STORE_PICKUP',status:'PENDING',destination:{},orderTotalMinor:98000,quote:{shippingMinor:0,currency:'HNL',etaMinDays:0,etaMaxDays:0}}}) };
     if (url === '/api/v1/checkouts')
-      return { ok:true, json:async()=>({checkout:{id:99,token:'chk-99',orderStatus:'CONFIRMED',paymentMethod:'CASH',currency:'HNL',amountMinor:100000,payment:{status:'PENDING'}}}) };
+      return { ok:true, json:async()=>({checkout:{id:99,token:'chk-99',orderStatus:'CONFIRMED',paymentMethod:'CASH',currency:'HNL',amountMinor:98000,payment:{status:'PENDING'}}}) };
     return { ok:true, json:async()=>({}) };
   };
   await run('confirmOrder()');
+  assert.deepEqual(requestsSent,['/api/v1/orders','/api/v1/fulfillments','/api/v1/checkouts']);
   assert.equal(postedOrders.length,1);
   assert.deepEqual(JSON.parse(JSON.stringify(postedOrders[0].items)),
     [{variantId:11,quantity:2},{variantId:12,quantity:1}]);
   assert.equal(run('localStorage.mrCart'),undefined,'cart clears only after server checkout success');
   run('localStorage.mrCart='+JSON.stringify(savedCart));
+
+  // Resolve two departments out of order. Pending, stale and detached responses must not authorize review.
+  const fields = {'#department':{value:'Cortés'}, '#delivery':{value:'Entrega a domicilio'},
+    '#deliveryQuote':{textContent:'',isConnected:true}, '#addressFields':{}, '#address':{value:'DEMO'},
+    '#reference':{value:'DEMO'}, '#municipality':{value:'Puerto Cortés'}, '#payment':{value:'CASH'},
+    '#phone':{value:'00000000'}, '#name':{value:'DEMO'}};
+  const previousSelector=document.querySelector;
+  document.querySelector = selector=>fields[selector]||null;
+  const pending=[];
+  context.fetch=()=>new Promise((resolve,reject)=>pending.push({resolve,reject}));
+  const reply=(department,shippingMinor)=>({ok:true,json:async()=>({department,options:[
+    {type:'LOCAL_DELIVERY',shippingMinor,currency:'HNL',etaMinDays:1,etaMaxDays:2,quoteRequired:false}]})});
+  for(const rejectLate of [false,true]){
+    fields['#department'].value='Cortés';
+    const first=run('loadDeliveryOptions()');
+    const old=pending.shift();
+    fields['#department'].value='Francisco Morazán';
+    const last=run('loadDeliveryOptions()');
+    run('reviewOrder()');
+    assert.equal(run('deliveryQuote()'),null);
+    assert.equal(run('sessionStorage.mrCheckout'),undefined);
+    pending.shift().resolve(reply('Francisco Morazán',12000));
+    await last;
+    if(rejectLate)old.reject(new Error('DEMO'));else old.resolve(reply('Cortés',6000));
+    await first;
+    assert.equal(run('deliveryQuote().department'),'Francisco Morazán');
+    assert.equal(run('deliveryQuote().shippingMinor'),12000);
+    assert.match(fields['#deliveryQuote'].textContent,/120/);
+  }
+  const inFlight=run('loadDeliveryOptions()');
+  fields['#delivery'].value='Retiro en tienda';
+  run('deliveryFields()');
+  pending.shift().resolve(reply('Francisco Morazán',12000));
+  await inFlight;
+  assert.equal(run('deliveryQuote()'),null);
+  for(const k of ['#department','#municipality','#address','#reference'])assert.equal(fields[k].value,'');
+  run('reviewOrder()');
+  const pickup=JSON.parse(run('sessionStorage.mrCheckout'));
+  assert.equal(pickup.reviewedTotalMinor,98000);
+  assert.equal(pickup.address,undefined);
+  assert.match(run('reviewView()'),/id="reviewTotal"/);
+  document.querySelector=previousSelector;
 
   // A saved exact variant that disappears from the authoritative catalog
   // becomes blocked rather than being remapped to a different SKU.

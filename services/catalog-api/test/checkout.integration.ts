@@ -115,6 +115,16 @@ const tampered = await api("/v1/checkouts", {
 });
 ok(tampered.response.status === 400 && tampered.body.error === "client_amount_not_allowed", "cliente no puede fijar monto");
 
+const staleReview = await api("/v1/checkouts", {
+  method: "POST",
+  headers: { "content-type": "application/json", "idempotency-key": "ci-checkout-cash-001" },
+  body: JSON.stringify({ orderId: cashOrder.id, orderToken: cashOrder.token, paymentMethod: "CASH", reviewedTotalMinor: 31999 })
+});
+ok(staleReview.response.status === 409 && staleReview.body.error === "review_total_changed",
+  "un centavo de diferencia exige revisar el total sin bloquear el reintento");
+const beforeAcceptance = await db`SELECT count(*)::int AS n FROM payments WHERE order_id = ${cashOrder.id}`;
+ok(Number(beforeAcceptance[0]?.n) === 0, "no existe pago antes de aceptar el nuevo importe");
+
 const cashCheckoutResp = await createCheckout("ci-checkout-cash-001", cashOrder, "CASH");
 ok(cashCheckoutResp.response.status === 201, "crea checkout CASH");
 const cashCheckout = cashCheckoutResp.body.checkout;

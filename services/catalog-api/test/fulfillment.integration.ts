@@ -324,6 +324,17 @@ ok(doubleRestock.response.status === 409, "inspección completada no restockea d
 
 const pickupOrderResp = await createOrder("ci-fulfillment-order-pickup", pickupVariant);
 const pickupOrder = pickupOrderResp.body.order;
+const residual = await createOrder("ci-pickup-residual-order", pickupVariant);
+const residualPickup = await api("/v1/fulfillments", {
+  method: "POST",
+  headers: { "content-type": "application/json", "idempotency-key": "ci-pickup-residual" },
+  body: JSON.stringify({orderId: residual.body.order.id, orderToken: residual.body.order.token,
+    type: "STORE_PICKUP", department: "Cortés", municipality: "DEMO", addressLine: "DEMO", addressReference: "DEMO"})
+});
+const stored = await db`SELECT department, municipality, address_line, address_reference FROM fulfillments
+  WHERE order_id = ${residual.body.order.id}`;
+ok(residualPickup.response.status === 201 && stored.length === 1 && Object.values(stored[0]).every(x => x === null),
+  "retiro descarta todos los campos de domicilio incluso con un cliente anterior");
 const pickupFulfillmentResp = await createFulfillment("ci-fulfillment-pickup-001", pickupOrder, "STORE_PICKUP");
 ok(pickupFulfillmentResp.response.status === 201 && pickupFulfillmentResp.body.fulfillment?.quote?.shippingMinor === 0, "store pickup funciona sin dirección ni envío");
 const pickupFulfillment = pickupFulfillmentResp.body.fulfillment;

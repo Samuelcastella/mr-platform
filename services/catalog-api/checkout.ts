@@ -188,7 +188,12 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
   if (!orderToken) return json({ error: "order_token_required" }, 401);
   if (!METHODS.has(paymentMethod)) return json({ error: "invalid_payment_method" }, 400);
 
-  const normalized = { orderId, orderToken, paymentMethod, evidence };
+  // Optional consent check for web clients. Only the locked order determines the payable amount.
+  const reviewed = body?.reviewedTotalMinor;
+  if (reviewed !== undefined && (!Number.isSafeInteger(reviewed) || reviewed < 0)) {
+    return json({ error: "invalid_review_total" }, 400);
+  }
+  const normalized = { orderId, orderToken, paymentMethod, evidence, reviewedTotalMinor: reviewed };
   const hash = requestHash(normalized);
 
   const existing = await db`
@@ -213,6 +218,10 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
       const order = orders[0];
       if (!["PENDING_CONFIRMATION", "CONFIRMED"].includes(order.status)) {
         return { error: "order_not_checkoutable", status: 409, orderStatus: order.status };
+      }
+
+      if (reviewed !== undefined && reviewed !== Number(order.grand_total_minor)) {
+        return { error: "review_total_changed", status: 409 };
       }
 
       const prior = await tx`
