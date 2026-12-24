@@ -65,6 +65,13 @@ jobs:
           PGDATABASE: mr_browser_demo
           MR_QA_BROWSER: webkit
         run: bun --no-env-file run scripts/qa/photo-checkout-local.ts
+      - name: Checkout fault injection and explicit updated-total review
+        env:
+          PGDATABASE: mr_fault_demo
+          MR_QA_BROWSER: webkit
+        run: bun --no-env-file run scripts/qa/checkout-fault-local.ts
+      - name: Repeated last-unit and expiry concurrency in fresh databases
+        run: bash scripts/qa/run-checkout-stress.sh
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo

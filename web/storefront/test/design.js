@@ -193,7 +193,10 @@ const run = code => vm.runInContext(code, context);
   assert.equal(run('cart().length'),2);
   assert.match(run('reviewView()'), /Pedido no disponible/);
   run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH'})");
+  assert.match(run('reviewView()'), /Revisa nuevamente la entrega/);
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH',fulfillmentType:'STORE_PICKUP',deliveryQuote:pickupQuote(),reviewed:reviewedDelivery(pickupQuote(),98000,98000)})");
   assert.match(run('reviewView()'), /L · Negro/);
+  assert.match(run('reviewView()'), /Total a confirmar/);
 
 
   // The real checkout code must post the customer's exact chosen variant IDs.
@@ -204,9 +207,13 @@ const run = code => vm.runInContext(code, context);
       return { ok:true, json:async()=>({order:{id:88,token:'order-88',orderNumber:'MR-88',status:'PENDING_CONFIRMATION',createdAt:'2026-10-21T10:00:00Z'}}) };
     }
     if (url === '/api/v1/fulfillments')
-      return { ok:true, json:async()=>({fulfillment:{id:77,token:'ful-77',type:'STORE_PICKUP',status:'PENDING',destination:{}}}) };
-    if (url === '/api/v1/checkouts')
-      return { ok:true, json:async()=>({checkout:{id:99,token:'chk-99',orderStatus:'CONFIRMED',paymentMethod:'CASH',currency:'HNL',amountMinor:100000,payment:{status:'PENDING'}}}) };
+      return { ok:true, json:async()=>({fulfillment:{id:77,token:'ful-77',type:'STORE_PICKUP',provider:'MR',status:'PENDING',destination:{},quote:{shippingMinor:0,currency:'HNL',etaMinDays:0,etaMaxDays:0}}}) };
+    if (url === '/api/v1/orders/88?token=order-88')
+      return {ok:true,json:async()=>({order:{id:88,token:'order-88',orderNumber:'MR-88',status:'PENDING_CONFIRMATION',subtotalMinor:98000,grandTotalMinor:98000,currency:'HNL'}})};
+    if (url === '/api/v1/checkouts') {
+      assert.equal(JSON.parse(options.body).expectedAmountMinor,98000);
+      return { ok:true, json:async()=>({checkout:{id:99,token:'chk-99',orderStatus:'CONFIRMED',paymentMethod:'CASH',currency:'HNL',amountMinor:98000,payment:{status:'PENDING'}}}) };
+    }
     return { ok:true, json:async()=>({}) };
   };
   await run('confirmOrder()');

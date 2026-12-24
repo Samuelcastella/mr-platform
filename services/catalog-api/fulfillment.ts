@@ -580,7 +580,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
           WHERE id = ${orderId}`;
       }
 
-      const fulfillmentId = await insertFulfillmentRecordsInTx(tx, {orderId,type,quote,department,municipality,addressLine,addressReference,recipientName,recipientPhone,key,hash});
+      const fulfillmentId = await insertFulfillmentRecordsInTx(tx, {orderId,type,quote,department,municipality:type==="STORE_PICKUP"?null:municipality,addressLine:type==="STORE_PICKUP"?null:addressLine,addressReference:type==="STORE_PICKUP"?null:addressReference,recipientName,recipientPhone,key,hash});
       return { fulfillmentId };
     });
 

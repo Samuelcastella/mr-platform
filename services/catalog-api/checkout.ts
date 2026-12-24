@@ -256,7 +256,12 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
   if (!orderToken) return json({ error: "order_token_required" }, 401);
   if (!METHODS.has(paymentMethod)) return json({ error: "invalid_payment_method" }, 400);
 
-  const normalized = { orderId, orderToken, paymentMethod, evidence };
+  // Optional optimistic precondition for the new storefront, never a client-defined price.
+  const expectedAmountMinor=body?.expectedAmountMinor;
+  if(expectedAmountMinor!==undefined&&(!Number.isSafeInteger(expectedAmountMinor)||expectedAmountMinor<0))
+    return json({error:"invalid_expected_amount"},400);
+  const normalized = { orderId, orderToken, paymentMethod, evidence,
+    ...(expectedAmountMinor===undefined?{}:{expectedAmountMinor}) };
   const hash = requestHash(normalized);
 
   const existing = await db`
@@ -304,6 +309,8 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
         }
       }
 
+      if(expectedAmountMinor!==undefined&&Number(order.grand_total_minor)!==expectedAmountMinor)
+        return {error:"checkout_amount_changed",status:409};
       const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows});
 
       if (order.status === "PENDING_CONFIRMATION") {
