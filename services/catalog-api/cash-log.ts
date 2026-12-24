@@ -30,17 +30,22 @@ async function cashReport(db:DB,locationId:number,date:string){
           ((${date}::date+1)::timestamp AT TIME ZONE 'America/Tegucigalpa') AS ends
  ), cash AS (
    SELECT p.id,p.status,p.amount_minor,p.external_reference,o.grand_total_minor,o.id AS order_id,o.order_number,o.channel,
-          c.metadata->>'source' AS checkout_source
+          c.metadata->>'source' AS checkout_source,p.evidence->>'mode' AS evidence_mode,w.receipt_reference AS web_reference,
+          w.amount_minor AS web_amount,w.staff_user_id AS web_staff
    FROM payments p JOIN orders o ON o.id=p.order_id JOIN checkout_sessions c ON c.id=p.checkout_session_id
+   LEFT JOIN web_pickup_cash_receipts w ON w.payment_id=p.id AND w.order_id=o.id AND w.location_id=o.location_id AND w.currency=p.currency
    WHERE o.location_id=${locationId} AND o.currency='HNL' AND p.currency='HNL' AND p.method='CASH' AND p.provider='OFFLINE'
  ), paid AS (
    SELECT h.payment_id,MIN(h.created_at) AS paid_at,COUNT(*) AS events,
-          BOOL_AND(h.actor LIKE 'staff:%' AND h.reason='cash_received_by_staff') AS specific_evidence
+          BOOL_AND(h.actor LIKE 'staff:%' AND h.reason='cash_received_by_staff') AS specific_evidence,
+          BOOL_AND(h.actor='staff:'||p.web_staff::text AND h.reason='web_pickup_cash_received_by_staff') AS web_evidence
    FROM payment_status_history h JOIN cash p ON p.id=h.payment_id
    WHERE h.to_status='PAID' GROUP BY h.payment_id
  ), recorded_payments AS (
    SELECT p.*,h.paid_at,
-     (p.checkout_source='staff_phone_pickup' AND h.events=1 AND h.specific_evidence
+     (((p.checkout_source='staff_phone_pickup' AND h.specific_evidence) OR
+       (p.channel='WEB' AND h.web_evidence AND p.evidence_mode='web_pickup_cash_received_by_staff'
+         AND p.web_reference=p.external_reference AND p.web_amount=p.amount_minor)) AND h.events=1
       AND NULLIF(trim(p.external_reference),'') IS NOT NULL AND p.amount_minor=p.grand_total_minor
       AND p.status IN ('PAID','PARTIALLY_REFUNDED','REFUNDED')) IS TRUE AS documented
    FROM cash p JOIN paid h ON h.payment_id=p.id CROSS JOIN bounds b

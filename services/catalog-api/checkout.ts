@@ -477,6 +477,12 @@ export async function handleCheckout(req: Request, url: URL, db: DB, clean: (v: 
           resourceId:id,locationId:Number(locationRows[0].location_id),outcome:"FAILURE",reason:"payment_order_requires_review"});
         return {error:"payment_order_requires_review",status:409};
       }
+      if(target==="PAID"&&auth.actor.type==="USER"){
+        const [webCash]=await tx`SELECT 1 AS present FROM payments p JOIN orders o ON o.id=p.order_id
+          JOIN fulfillments f ON f.order_id=o.id WHERE p.id=${id} AND o.channel='WEB' AND f.type='STORE_PICKUP' AND p.method='CASH'`;
+        if(webCash)return {error:"web_pickup_cash_receipt_required",status:409};
+      }
+
       const rows = await tx`
         SELECT id, status
         FROM payments

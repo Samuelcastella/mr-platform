@@ -8,6 +8,7 @@ import { readConnection, startupBudget, probeDatabase, sharedProbe, waitForDatab
 import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
 import { handlePhonePickup } from "./phone-pickup";
+import { ensureWebPickupCashSchema, handleWebPickupCash } from "./web-pickup-cash";
 import { ensureCheckoutSchema, handleCheckout } from "./checkout";
 import { ensureSimulatedWebhookSchema, handleSimulatedWebhook } from "./simulated-payment-webhook";
 import { ensurePaymentExceptionReviewSchema, handlePaymentExceptionReview } from "./payment-exception-review";
@@ -176,6 +177,7 @@ await ensureCheckoutSchema(db);
 await ensureSimulatedWebhookSchema(db);
 await ensureFulfillmentSchema(db);
 await ensureAuthSchema(db);
+await ensureWebPickupCashSchema(db);
 await ensurePaymentExceptionReviewSchema(db);
 await ensureGatewayStatusObservationSchema(db);
 await ensureCustomersSchema(db);
@@ -377,6 +379,9 @@ const server=Bun.serve({
         LIMIT 100`;
       return json({ data: rows });
     }
+
+    const webPickupCashResponse=await handleWebPickupCash(req,url,db);
+    if(webPickupCashResponse)return webPickupCashResponse;
 
     const phonePickupResponse = await handlePhonePickup(req, url, db, clean);
     if (phonePickupResponse) return phonePickupResponse;

@@ -2,10 +2,11 @@
 /** Static workspace contract checks. Run: bun test services/control-center/workspace.test.ts */
 import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
+import {workspaceScript} from "./workspace-script";
 const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 const expected: Record<string,string[]> = {
   General:["/","/workspace","/work-queue","/health-desk","/integration-matrix"],
-  Comercio:["/orders","/customers","/catalog","/credit","/returns","/reports/cash-log"],
+  Comercio:["/orders","/payments/web-pickup","/customers","/catalog","/credit","/returns","/reports/cash-log"],
   Operaciones:["/inventory-adjustments","/purchases","/fulfillment","/traceability","/quality-control"],
   Proveedores:["/suppliers","/manufacturers","/product-specifications","/production","/landed-cost","/vendor-review","/sourcing","/supplier-evaluations"],
   Inteligencia:["/product-intelligence","/assortment-decisions","/economic-readiness"],
@@ -18,13 +19,19 @@ test("workspace exposes every documented module as a navigation link",()=>{
   }
   expect((nav?.match(/class="ws-link"/g)||[]).length).toBe(Object.values(expected).flat().length);
   expect(nav).toContain("cashLogLink(session)?");
+  expect(nav).toContain("webCashLink(session)?");
 });
 test("workspace has responsive navigation and accessible controls",()=>{
   expect(source).toContain('@media(max-width:850px)');
   expect(source).toContain('aria-controls="ws-side"');
   expect(source).toContain('aria-expanded="false"');
   expect(source).toContain('aria-label="Buscar módulo"');
-  expect(source).toContain("e.key==='Escape'");
+  expect(workspaceScript).toContain('event.key==="Escape"');
+  expect(source).toContain('<script src="/assets/workspace.js" defer></script>');
+  expect(source).toContain("script-src 'self';");
+  expect(source).not.toContain('onclick="const side=document.getElementById');
+  expect(source).not.toContain('oninput="const q=this.value');
+  expect(workspaceScript).toContain('menu?.addEventListener("click"');
   expect(source).toContain(".ws-link[hidden],.ws-group[hidden]{display:none!important}");
   expect(source).toContain(".ws-link:focus-visible");
 });
@@ -36,9 +43,10 @@ test("keyboard users can skip navigation",()=>{
 test("module search announces results and opens navigation on mobile",()=>{
   expect(source).toContain('id="ws-search-status" role="status" aria-live="polite"');
   expect(source).toContain('aria-controls="ws-nav"');
-  expect(source).toContain("No se encontraron módulos");
-  expect(source).toContain("count+' módulos encontrados'");
-  expect(source).toContain("if(q&&innerWidth<=850)");
+  expect(workspaceScript).toContain("No se encontraron módulos");
+  expect(workspaceScript).toContain('count+" módulos encontrados"');
+  expect(workspaceScript).toContain("if(q&&innerWidth<=850)");
+  expect(workspaceScript).toContain('search?.addEventListener("input"');
 });
 test("logout remains a CSRF-protected POST",()=>{
   expect(source).toContain('method="post" action="/logout"');

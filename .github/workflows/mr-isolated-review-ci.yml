@@ -85,6 +85,11 @@ jobs:
         env:
           PGDATABASE: mr_pickup_payment_demo
         run: bun --no-env-file run scripts/qa/pickup-payment-local.ts
+      - name: Web pickup cash receipt, permissions, ledger and mobile navigation
+        env:
+          PGDATABASE: mr_web_cash_demo
+          MR_QA_BROWSER: webkit
+        run: bun --no-env-file run scripts/qa/web-pickup-cash-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo
