@@ -7,6 +7,7 @@ import { SQL } from "bun";
 import { readConnection, startupBudget, probeDatabase, sharedProbe, waitForDatabase, safeDbCode } from "./startup-readiness";
 import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
+import { handlePhonePickup } from "./phone-pickup";
 import { ensureCheckoutSchema, handleCheckout } from "./checkout";
 import { ensureSimulatedWebhookSchema, handleSimulatedWebhook } from "./simulated-payment-webhook";
 import { ensurePaymentExceptionReviewSchema, handlePaymentExceptionReview } from "./payment-exception-review";
@@ -369,6 +370,9 @@ const server=Bun.serve({
         LIMIT 100`;
       return json({ data: rows });
     }
+
+    const phonePickupResponse = await handlePhonePickup(req, url, db, clean);
+    if (phonePickupResponse) return phonePickupResponse;
 
     const orderResponse = await handleOrders(req, url, db, clean);
     if (orderResponse) return orderResponse;

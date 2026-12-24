@@ -17,7 +17,7 @@ async function variant(name:string,loc:number){
  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${v},${loc},1,0)`;
  return v;
 }
-const vA=await variant("DEMO Phone Jean A",locA),vB=await variant("DEMO Phone Jean B",locB),vPrice=await variant("DEMO Phone Precio",locA),vExpire=await variant("DEMO Phone Vence",locA),vLinked=await variant("DEMO Phone Checkout",locA),vLegacy=await variant("DEMO Phone Histórico",locA);
+const vA=await variant("DEMO Phone Jean A",locA),vB=await variant("DEMO Phone Jean B",locB),vPrice=await variant("DEMO Phone Precio",locA),vExpire=await variant("DEMO Phone Vence",locA),vLinked=await variant("DEMO Phone Checkout",locA),vLegacy=await variant("DEMO Phone Histórico",locA),vPickup=await variant("DEMO Phone Retiro",locA),vCancel=await variant("DEMO Phone Retiro cancelado",locA),vAtomic=await variant("DEMO Phone Retiro rollback",locA);
 async function staff(role:string,location:number|null){
  const email=role.toLowerCase()+suffix+"@example.test",password="QA-"+crypto.randomUUID()+"-9x!";
  const hash=await Bun.password.hash(password,{algorithm:"argon2id"});
@@ -143,6 +143,69 @@ try{
  const legacyConfirm=await fetch(apiBase+"/v1/orders/"+legacy.data.order.id+"/confirm?token="+encodeURIComponent(legacy.data.order.token),{method:"POST"});
  ok(legacyConfirm.status===409,"API pública tampoco confirma reserva vencida");
  ok(Number((await db`SELECT reserved FROM inventory WHERE variant_id=${vLegacy} AND location_id=${locA}`)[0].reserved)===0,"API pública libera vencida sin SALE");
+ const op=(oid:number,actor:any,action:string,extra:any={},csrf=true)=>request(path+"/"+oid+"/pickup-cash",actor,{action,confirmed:true,...extra},crypto.randomUUID(),csrf);
+ const pickup=(await request(path,s,payload(vPickup))).data.order;
+ ok((await op(pickup.id,a,"CONFIGURE")).status===409,"no configura retiro antes de confirmar cliente");
+ ok((await patch(pickup.id,s,change("CONFIRMED"))).status===200,"confirma pedido de retiro");
+ ok((await op(pickup.id,s,"CONFIGURE")).status===403,"cajero sin preparación no configura retiro");
+ ok((await op(pickup.id,a,"CONFIGURE",{},false)).status===403,"configuración exige CSRF");
+ ok((await op(bOrder.id,s,"CONFIGURE")).status===403,"ubicación ajena no configura");
+ ok((await op(linked.id,a,"CONFIGURE")).status===409,"checkout previo no se reemplaza");
+ const pickupReceipt="/orders/phone/receipt/"+pickup.id;
+ ok((await (await cf(pickupReceipt,a.jar)).text()).includes("Configurar retiro y efectivo"),"admin ve configuración");
+ const postPickup=(actor:any,action:string,fields:Record<string,string>={})=>cf(pickupReceipt+"/pickup-cash",actor.jar,new URLSearchParams({csrf:actor.csrf,action,confirmed:"yes",...fields}));
+ const configs=await Promise.all([postPickup(a,"CONFIGURE"),postPickup(a,"CONFIGURE")]);
+ ok(configs.every(x=>x.status===303),"configuración concurrente idempotente");
+ ok((await (await cf("/orders",a.jar)).text()).includes("Gestionar retiro telefónico"),"lista administrativa dirige al flujo administrado");
+ ok((await (await cf("/fulfillment",a.jar)).text()).includes("Gestionar retiro telefónico"),"entregas dirige al flujo administrado");
+ ok((await request("/v1/checkouts",null,{orderId:pickup.id,orderToken:"DEMO",paymentMethod:"CASH"},"staff-phone-pickup:"+pickup.id+":checkout")).status===400,"prefijo de checkout administrativo no usable públicamente");
+ ok((await request("/v1/fulfillments",null,{orderId:pickup.id,orderToken:"DEMO",type:"STORE_PICKUP"},"staff-phone-pickup:"+pickup.id+":fulfillment")).status===400,"prefijo de retiro administrativo no usable públicamente");
+ const [records]=await db`SELECT f.id AS fid, c.id AS cid, p.id AS pid, p.status, p.amount_minor, f.type, f.quoted_shipping_minor, c.metadata->>'source' AS source
+   FROM fulfillments f JOIN checkout_sessions c ON c.order_id=f.order_id JOIN payments p ON p.order_id=c.order_id WHERE f.order_id=${pickup.id}`;
+ ok(records.status==="PENDING"&&Number(records.amount_minor)===3000&&records.type==="STORE_PICKUP"&&Number(records.quoted_shipping_minor)===0&&records.source==="staff_phone_pickup","un checkout, retiro y pago pendiente L30");
+ ok(Number((await db`SELECT count(*) AS n FROM audit_events WHERE action='phone_pickup.configured' AND resource_id=${String(pickup.id)}`)[0].n)===1,"una auditoría de configuración");
+ ok((await request("/v1/internal/fulfillments/"+records.fid+"/status",a,{status:"PREPARING"},crypto.randomUUID(),true,"PATCH")).status===409,"ruta genérica no elude preparación administrada");
+ ok((await request("/v1/internal/orders/"+pickup.id+"/status",a,{status:"PROCESSING"},crypto.randomUUID(),true,"PATCH")).status===409,"ruta genérica no elude estado administrado");
+ ok((await request("/v1/internal/payments/"+records.pid+"/status",a,{status:"PAID"},crypto.randomUUID(),true,"PATCH")).status===409,"ruta genérica no registra cobro sin evidencia");
+ ok((await op(pickup.id,s,"PAY_CASH",{amountMinor:3000,reference:"DEMO"})).status===409,"pago no se registra antes de listo");
+ ok((await postPickup(a,"PREPARING")).status===303&&(await postPickup(a,"READY")).status===303,"prepara y deja listo desde recibo");
+ ok((await op(pickup.id,a,"COLLECT")).status===409,"retiro antes del efectivo no permitido");
+ ok((await op(pickup.id,s,"PAY_CASH",{amountMinor:2999,reference:"DEMO"})).data.error==="amount_mismatch","rechaza importe incorrecto");
+ ok((await (await cf(pickupReceipt,s.jar)).text()).includes("Registrar efectivo recibido"),"cajero ve constancia de efectivo");
+ const pays=await Promise.all([postPickup(s,"PAY_CASH",{amount:"30.00",reference:"DEMO-recibo-30"}),postPickup(s,"PAY_CASH",{amount:"30.00",reference:"DEMO-recibo-30"})]);
+ ok(pays.every(x=>x.status===303),"doble registro mismo efectivo idempotente");
+ ok((await op(pickup.id,s,"PAY_CASH",{amountMinor:3000,reference:"DEMO-otra"})).data.error==="payment_evidence_conflict","otra referencia no reemplaza evidencia");
+ ok((await op(pickup.id,a,"CANCEL",{reason:"DEMO"})).status===409,"no cancela pedido ya pagado");
+ const collected=await Promise.all([postPickup(a,"COLLECT"),postPickup(a,"COLLECT")]);
+ ok(collected.every(x=>x.status===303),"doble retiro devuelve el mismo resultado");
+ const [settled]=await db`SELECT o.status AS ord,f.status AS ful,p.status AS pay,p.amount_minor,p.external_reference FROM orders o JOIN fulfillments f ON f.order_id=o.id JOIN payments p ON p.order_id=o.id WHERE o.id=${pickup.id}`;
+ ok(settled.ord==="COMPLETED"&&settled.ful==="DELIVERED"&&settled.pay==="PAID"&&Number(settled.amount_minor)===3000&&settled.external_reference==="DEMO-recibo-30","orden, retiro y efectivo exactos");
+ const [invPickup]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${vPickup}`;
+ ok(Number(invPickup.quantity)===0&&Number(invPickup.reserved)===0,"retirada consume exactamente una pieza");
+ ok(Number((await db`SELECT count(*) AS n FROM inventory_movements WHERE variant_id=${vPickup} AND movement_type='SALE'`)[0].n)===1,"una salida SALE tras retiro físico");
+ ok(Number((await db`SELECT count(*) AS n FROM payment_status_history WHERE payment_id=${records.pid} AND to_status='PAID'`)[0].n)===1,"una constancia de pago");
+ const cancelled=(await request(path,s,payload(vCancel))).data.order;
+ await patch(cancelled.id,s,change("CONFIRMED"));
+ ok((await op(cancelled.id,a,"CONFIGURE")).status===200,"configura otro pedido DEMO");
+ ok((await op(cancelled.id,a,"CANCEL",{reason:"DEMO cliente no llegó"})).status===200,"cancela retiro sin recibir dinero");
+ ok((await op(cancelled.id,a,"CANCEL",{reason:"DEMO cliente no llegó"})).status===200,"cancelación repetida idempotente");
+ const [cancelledState]=await db`SELECT o.status AS ord,f.status AS ful,p.status AS pay,c.status AS chk FROM orders o JOIN fulfillments f ON f.order_id=o.id JOIN payments p ON p.order_id=o.id JOIN checkout_sessions c ON c.order_id=o.id WHERE o.id=${cancelled.id}`;
+ ok([cancelledState.ord,cancelledState.ful,cancelledState.pay,cancelledState.chk].every(x=>x==="CANCELLED"),"cancela orden, entrega, checkout y pago juntos");
+ ok(Number((await db`SELECT reserved FROM inventory WHERE variant_id=${vCancel}`)[0].reserved)===0&&Number((await db`SELECT quantity FROM inventory WHERE variant_id=${vCancel}`)[0].quantity)===1,"cancelación libera pieza sin SALE");
+ const atomic=(await request(path,s,payload(vAtomic))).data.order;
+ await patch(atomic.id,s,change("CONFIRMED"));
+ // Disposable QA: simulate a failing payment write. PostgreSQL must roll back both earlier inserts.
+ if(!Number.isSafeInteger(atomic.id))throw new Error("invalid demo id");
+ await db.unsafe("ALTER TABLE payments ADD CONSTRAINT qa_phone_atomic_payment CHECK (order_id <> "+atomic.id+") NOT VALID");
+ try{
+  ok((await op(atomic.id,a,"CONFIGURE")).status===409,"falla de escritura de pago aborta configuración");
+  const [n]=await db`SELECT (SELECT count(*) FROM fulfillments WHERE order_id=${atomic.id})::int AS f,(SELECT count(*) FROM checkout_sessions WHERE order_id=${atomic.id})::int AS c,(SELECT count(*) FROM payments WHERE order_id=${atomic.id})::int AS p`;
+  ok(n.f===0&&n.c===0&&n.p===0,"rollback atómico: sin retiro, checkout o pago huérfanos");
+ }finally{await db.unsafe("ALTER TABLE payments DROP CONSTRAINT qa_phone_atomic_payment");}
+ ok((await op(atomic.id,a,"CONFIGURE")).status===200,"reintento tras rollback crea flujo una vez");
+ await db`UPDATE inventory_reservations SET expires_at=NOW()-INTERVAL '1 minute' WHERE order_id=${atomic.id}`;
+ ok((await request(path+"/"+atomic.id+"/pickup-cash",a)).data.reservationReview,"reserva inconsistente solicita revisión");
+ ok((await op(atomic.id,a,"PREPARING")).status===409,"no continúa retiro si reserva no está íntegra");
  if(Bun.env.NODE_PATH){
   // Secure session cookies deliberately remain enabled; use a dedicated local HTTPS relay.
   const dir=mkdtempSync(join(tmpdir(),"mr-phone-tls-"));
@@ -155,12 +218,12 @@ try{
     const u=new URL(req.url);
     return fetch(center+u.pathname+u.search,{method:req.method,headers:req.headers,body:req.body,redirect:"manual"});
    }});
-   const browser=Bun.spawn({cmd:["node","scripts/qa/phone-control-center-browser.cjs"],env:{...Bun.env,MR_QA_PHONE_EMAIL:cashier.email,MR_QA_PHONE_PASSWORD:cashier.password,MR_QA_PHONE_LOC:String(locA),MR_QA_PHONE_VARIANT:String(vPrice)},stdout:"inherit",stderr:"inherit"});
+   const browser=Bun.spawn({cmd:["node","scripts/qa/phone-control-center-browser.cjs"],env:{...Bun.env,MR_QA_PHONE_EMAIL:cashier.email,MR_QA_PHONE_PASSWORD:cashier.password,MR_QA_PHONE_LOC:String(locA),MR_QA_PHONE_VARIANT:String(vPrice),MR_QA_PHONE_ADMIN_EMAIL:admin.email,MR_QA_PHONE_ADMIN_PASSWORD:admin.password},stdout:"inherit",stderr:"inherit"});
    ok(await browser.exited===0,"navegador HTTPS: recorrido móvil y escritorio");
   }finally{relay?.stop(true);rmSync(dir,{recursive:true,force:true});}
   const browserOrders=await db`SELECT o.id,o.status,o.grand_total_minor FROM orders o JOIN order_items l ON l.order_id=o.id WHERE l.variant_id=${vPrice} AND o.channel='PHONE'`;
-  ok(browserOrders.length===1&&Number(browserOrders[0].grand_total_minor)===3500&&browserOrders[0].status==="CONFIRMED","navegador crea y confirma un pedido exacto de L35");
-  ok(Number((await db`SELECT count(*) AS n FROM payments WHERE order_id=${browserOrders[0].id}`)[0].n)===0,"pedido confirmado desde navegador sin cobro");
+  ok(browserOrders.length===1&&Number(browserOrders[0].grand_total_minor)===3500&&browserOrders[0].status==="COMPLETED","navegador crea y retira pedido exacto de L35");
+  ok(Number((await db`SELECT count(*) AS n FROM payments WHERE order_id=${browserOrders[0].id} AND status='PAID' AND amount_minor=3500`)[0].n)===1,"navegador registra efectivo DEMO L35 una vez");
  }
  console.log("PHONE CONTROL CENTER:",checks,"checks passed");
 }finally{child.kill();await child.exited;await db.close();}

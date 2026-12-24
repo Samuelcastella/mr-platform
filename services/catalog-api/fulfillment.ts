@@ -389,8 +389,45 @@ async function getOptions(url: URL, db: DB, clean: (v: unknown, max: number) => 
   });
 }
 
+export async function insertFulfillmentRecordsInTx(tx: DB, input: any) {
+  const {orderId,type,quote,department,municipality,addressLine,addressReference,recipientName,recipientPhone,key,hash,actor="public"}=input;
+      const token = crypto.randomUUID();
+      const tracking = trackingReference();
+      const rows = await tx`
+        INSERT INTO fulfillments(
+          public_token, order_id, type, status, provider, tracking_reference,
+          department, municipality, address_line, address_reference,
+          recipient_name, recipient_phone, quoted_shipping_minor, currency,
+          eta_min_days, eta_max_days, idempotency_key, idempotency_hash
+        )
+        VALUES(
+          ${token}, ${orderId}, ${type}, 'PENDING', ${quote.provider}, ${tracking},
+          ${department}, ${municipality}, ${addressLine}, ${addressReference},
+          ${recipientName}, ${recipientPhone}, ${quote.shippingMinor}, ${quote.currency},
+          ${quote.etaMinDays}, ${quote.etaMaxDays}, ${key}, ${hash}
+        )
+        RETURNING id`;
+      const fulfillmentId = Number(rows[0].id);
+
+      await tx`
+        INSERT INTO fulfillment_status_history(fulfillment_id, from_status, to_status, actor, reason)
+        VALUES(${fulfillmentId}, NULL, 'PENDING', ${actor}, 'fulfillment_created')`;
+
+      await tx`
+        INSERT INTO fulfillment_tracking_events(
+          fulfillment_id, event_type, status, description, location_text
+        )
+        VALUES(
+          ${fulfillmentId}, 'FULFILLMENT_CREATED', 'PENDING',
+          'Fulfillment created', ${department || "Store pickup"}
+        )`;
+
+  return fulfillmentId;
+}
+
 async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: number) => string) {
   const key = clean(req.headers.get("idempotency-key"), 128);
+  if (key.startsWith("staff-phone-pickup:")) return json({ error: "reserved_idempotency_key" }, 400);
   if (key.length < 8) return json({ error: "idempotency_key_required" }, 400);
 
   const length = Number(req.headers.get("content-length") || 0);
@@ -543,37 +580,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
           WHERE id = ${orderId}`;
       }
 
-      const token = crypto.randomUUID();
-      const tracking = trackingReference();
-      const rows = await tx`
-        INSERT INTO fulfillments(
-          public_token, order_id, type, status, provider, tracking_reference,
-          department, municipality, address_line, address_reference,
-          recipient_name, recipient_phone, quoted_shipping_minor, currency,
-          eta_min_days, eta_max_days, idempotency_key, idempotency_hash
-        )
-        VALUES(
-          ${token}, ${orderId}, ${type}, 'PENDING', ${quote.provider}, ${tracking},
-          ${department}, ${municipality}, ${addressLine}, ${addressReference},
-          ${recipientName}, ${recipientPhone}, ${quote.shippingMinor}, ${quote.currency},
-          ${quote.etaMinDays}, ${quote.etaMaxDays}, ${key}, ${hash}
-        )
-        RETURNING id`;
-      const fulfillmentId = Number(rows[0].id);
-
-      await tx`
-        INSERT INTO fulfillment_status_history(fulfillment_id, from_status, to_status, actor, reason)
-        VALUES(${fulfillmentId}, NULL, 'PENDING', 'public', 'fulfillment_created')`;
-
-      await tx`
-        INSERT INTO fulfillment_tracking_events(
-          fulfillment_id, event_type, status, description, location_text
-        )
-        VALUES(
-          ${fulfillmentId}, 'FULFILLMENT_CREATED', 'PENDING',
-          'Fulfillment created', ${department || "Store pickup"}
-        )`;
-
+      const fulfillmentId = await insertFulfillmentRecordsInTx(tx, {orderId,type,quote,department,municipality,addressLine,addressReference,recipientName,recipientPhone,key,hash});
       return { fulfillmentId };
     });
 
@@ -597,7 +604,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
 }
 
 
-async function transitionFulfillmentInTx(
+export async function transitionFulfillmentInTx(
   tx: DB,
   id: number,
   target: string,
@@ -967,7 +974,8 @@ export async function handleFulfillment(
     const rows = await db`
       SELECT f.id, f.order_id, o.order_number, o.location_id, f.type, f.status, f.provider,
              f.department, f.municipality, f.quoted_shipping_minor, f.currency,
-             f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at
+             f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at,
+             EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup
       FROM fulfillments f
       JOIN orders o ON o.id = f.order_id
       WHERE (${status || null}::text IS NULL OR f.status = ${status || null}::text)
@@ -1029,6 +1037,10 @@ export async function handleFulfillment(
       mutation: true
     });
     if (!auth.ok) return auth.response;
+
+    const [managed] = await db`SELECT 1 AS present FROM fulfillments f JOIN checkout_sessions c ON c.order_id=f.order_id
+      WHERE f.id=${id} AND c.metadata->>'source'='staff_phone_pickup'`;
+    if (managed) return json({error:"managed_phone_pickup"},409);
 
     const actorLabel =
       auth.actor.type === "USER" ? "staff:" + auth.actor.userId : "service:" + auth.actor.service;

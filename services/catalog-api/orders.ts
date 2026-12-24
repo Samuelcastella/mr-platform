@@ -232,6 +232,16 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
     return { error: "invalid_transition", status: 409, current, target };
   }
 
+  const [managed] = await tx`SELECT p.status,p.amount_minor,p.currency,o.grand_total_minor,o.currency AS order_currency
+    FROM checkout_sessions c JOIN orders o ON o.id=c.order_id JOIN payments p ON p.checkout_session_id=c.id
+    WHERE c.order_id=${orderId} AND c.metadata->>'source'='staff_phone_pickup'`;
+  if (managed) {
+    if (actor !== "fulfillment") return { error: "managed_phone_pickup", status: 409 };
+    if (target === "COMPLETED" && (managed.status !== "PAID" || String(managed.currency) !== String(managed.order_currency) || Number(managed.amount_minor) !== Number(managed.grand_total_minor))) return {error:"pickup_payment_required",status:409};
+    if (target === "CANCELLED" && managed.status !== "CANCELLED") return {error:"managed_phone_pickup",status:409};
+    if (!["PROCESSING","READY","COMPLETED","CANCELLED"].includes(target)) return {error:"managed_phone_pickup",status:409};
+  }
+
   if (target === "CONFIRMED") {
     const due = await tx`
       SELECT id FROM inventory_reservations
@@ -794,7 +804,8 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
     const status = clean(url.searchParams.get("status"), 32).toUpperCase();
     const rows = await db`
       SELECT id, order_number, channel, status, currency, grand_total_minor, location_id,
-             customer_name, customer_phone, created_at, updated_at
+             customer_name, customer_phone, created_at, updated_at,
+             EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup
       FROM orders
       WHERE (${status || null}::text IS NULL OR status = ${status || null}::text)
       ORDER BY created_at DESC

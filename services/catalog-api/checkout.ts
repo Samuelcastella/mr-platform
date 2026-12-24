@@ -165,8 +165,76 @@ export async function ensureCheckoutSchema(db: DB) {
   await db`CREATE INDEX IF NOT EXISTS idx_payments_status_created ON payments(status, created_at DESC)`;
 }
 
+export async function insertCheckoutRecordsInTx(tx: DB, input: any) {
+  const {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows,source="storefront",actor="system"}=input;
+      const token = crypto.randomUUID();
+      const inserted = await tx`
+        INSERT INTO checkout_sessions(
+          public_token, order_id, status, payment_method, currency, amount_minor,
+          idempotency_key, idempotency_hash, metadata
+        )
+        VALUES(
+          ${token}, ${orderId}, 'COMPLETED', ${paymentMethod}, ${order.currency},
+          ${Number(order.grand_total_minor)}, ${key}, ${hash}, CASE WHEN ${source}::text = 'staff_phone_pickup' THEN jsonb_build_object('source', ${source}::text) ELSE ${JSON.stringify({ source })}::jsonb END
+        )
+        RETURNING id`;
+      const checkoutId = Number(inserted[0].id);
+
+      const paymentRows = await tx`
+        INSERT INTO payments(
+          checkout_session_id, order_id, provider, method, status, amount_minor, currency,
+          external_reference, evidence
+        )
+        VALUES(
+          ${checkoutId}, ${orderId}, 'OFFLINE', ${paymentMethod}, 'PENDING',
+          ${Number(order.grand_total_minor)}, ${order.currency},
+          ${evidence.reference}, ${JSON.stringify(evidence)}::jsonb
+        )
+        RETURNING id`;
+      const paymentId = Number(paymentRows[0].id);
+
+      if (paymentMethod === "CASH_ON_DELIVERY" && fulfillmentRows.length) {
+        await tx`
+          INSERT INTO cod_collections(
+            fulfillment_id, payment_id, status, expected_amount_minor, currency
+          )
+          VALUES(
+            ${Number(fulfillmentRows[0].id)}, ${paymentId}, 'PENDING',
+            ${Number(order.grand_total_minor)}, ${order.currency}
+          )
+          ON CONFLICT(fulfillment_id) DO NOTHING`;
+      }
+
+      const providerResult = await OfflinePaymentProvider.authorize({
+        paymentId,
+        orderId,
+        amountMinor: Number(order.grand_total_minor),
+        currency: String(order.currency),
+        method: paymentMethod,
+        idempotencyKey: key
+      });
+
+      await tx`
+        INSERT INTO payment_attempts(
+          payment_id, provider, idempotency_key, idempotency_hash, status,
+          provider_reference, response
+        )
+        VALUES(
+          ${paymentId}, ${providerResult.provider}, ${"checkout:" + key}, ${hash},
+          ${providerResult.status}, ${providerResult.providerReference || null},
+          ${JSON.stringify(providerResult.response || {})}::jsonb
+        )`;
+
+      await tx`
+        INSERT INTO payment_status_history(payment_id, from_status, to_status, actor, reason)
+        VALUES(${paymentId}, NULL, 'PENDING', ${actor}, 'checkout_created')`;
+
+  return {checkoutId,paymentId};
+}
+
 async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: number) => string) {
   const key = clean(req.headers.get("idempotency-key"), 128);
+  if (key.startsWith("staff-phone-pickup:")) return json({ error: "reserved_idempotency_key" }, 400);
   if (key.length < 8) return json({ error: "idempotency_key_required" }, 400);
 
   const length = Number(req.headers.get("content-length") || 0);
@@ -236,67 +304,7 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
         }
       }
 
-      const token = crypto.randomUUID();
-      const inserted = await tx`
-        INSERT INTO checkout_sessions(
-          public_token, order_id, status, payment_method, currency, amount_minor,
-          idempotency_key, idempotency_hash, metadata
-        )
-        VALUES(
-          ${token}, ${orderId}, 'COMPLETED', ${paymentMethod}, ${order.currency},
-          ${Number(order.grand_total_minor)}, ${key}, ${hash}, ${JSON.stringify({ source: "storefront" })}::jsonb
-        )
-        RETURNING id`;
-      const checkoutId = Number(inserted[0].id);
-
-      const paymentRows = await tx`
-        INSERT INTO payments(
-          checkout_session_id, order_id, provider, method, status, amount_minor, currency,
-          external_reference, evidence
-        )
-        VALUES(
-          ${checkoutId}, ${orderId}, 'OFFLINE', ${paymentMethod}, 'PENDING',
-          ${Number(order.grand_total_minor)}, ${order.currency},
-          ${evidence.reference}, ${JSON.stringify(evidence)}::jsonb
-        )
-        RETURNING id`;
-      const paymentId = Number(paymentRows[0].id);
-
-      if (paymentMethod === "CASH_ON_DELIVERY" && fulfillmentRows.length) {
-        await tx`
-          INSERT INTO cod_collections(
-            fulfillment_id, payment_id, status, expected_amount_minor, currency
-          )
-          VALUES(
-            ${Number(fulfillmentRows[0].id)}, ${paymentId}, 'PENDING',
-            ${Number(order.grand_total_minor)}, ${order.currency}
-          )
-          ON CONFLICT(fulfillment_id) DO NOTHING`;
-      }
-
-      const providerResult = await OfflinePaymentProvider.authorize({
-        paymentId,
-        orderId,
-        amountMinor: Number(order.grand_total_minor),
-        currency: String(order.currency),
-        method: paymentMethod,
-        idempotencyKey: key
-      });
-
-      await tx`
-        INSERT INTO payment_attempts(
-          payment_id, provider, idempotency_key, idempotency_hash, status,
-          provider_reference, response
-        )
-        VALUES(
-          ${paymentId}, ${providerResult.provider}, ${"checkout:" + key}, ${hash},
-          ${providerResult.status}, ${providerResult.providerReference || null},
-          ${JSON.stringify(providerResult.response || {})}::jsonb
-        )`;
-
-      await tx`
-        INSERT INTO payment_status_history(payment_id, from_status, to_status, actor, reason)
-        VALUES(${paymentId}, NULL, 'PENDING', 'system', 'checkout_created')`;
+      const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows});
 
       if (order.status === "PENDING_CONFIRMATION") {
         const activeReservations = await tx`
@@ -440,6 +448,10 @@ export async function handleCheckout(req: Request, url: URL, db: DB, clean: (v: 
     if (!PAYMENT_STATUSES.has(target) || !MANUAL_TARGETS.has(target)) {
       return json({ error: "invalid_status" }, 400);
     }
+
+    const [managed] = await db`SELECT 1 AS present FROM payments p JOIN checkout_sessions c ON c.id=p.checkout_session_id
+      WHERE p.id=${id} AND c.metadata->>'source'='staff_phone_pickup'`;
+    if (managed) return json({error:"managed_phone_pickup"},409);
 
     const result: any = await db.begin(async (tx: DB) => {
       const rows = await tx`

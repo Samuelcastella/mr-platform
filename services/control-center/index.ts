@@ -524,6 +524,27 @@ async function reviewPhone(fd:FormData,session:Session){
   return html(shell(phoneHeading+'<section class="panel"><h2>Revisar antes de reservar</h2><p>'+esc(loc.name)+'</p><p>'+esc([v.name,v.sku,v.size,v.color].filter(Boolean).join(" · "))+'</p><p>'+esc(d.name)+' · '+esc(d.phone)+'</p><p>'+d.quantity+' × '+esc(hnlMinor(d.expectedPriceMinor))+'</p><h3>Subtotal de productos: '+esc(hnlMinor(d.expectedPriceMinor*d.quantity))+'</h3><p>Reserva temporal, pendiente de confirmación. Sin cobro, factura o entrega registrada.</p><form method="post" action="/orders/phone/confirm">'+phoneFields(d,session)+'<button>Confirmar reserva telefónica</button></form><p><a href="/orders/phone?locationId='+d.locationId+'">Volver sin reservar</a></p></section>',session));
 }
 
+async function phonePickupPanel(id:number,session:Session){
+  const r=await api("/v1/internal/orders/phone/"+id+"/pickup-cash",{cookieHeader:session.cookieHeader});
+  if(!r.response?.ok)return {html:"",managed:false};
+  const d=r.body,actions=new Set(d.actions||[]);
+  if(!d.managed&&!actions.has("CONFIGURE"))return {html:"",managed:false};
+  const action="/orders/phone/receipt/"+id+"/pickup-cash";
+  const form=(code:string,label:string,notice:string,extra="")=>actions.has(code)
+    ? '<form method="post" action="'+action+'" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="action" value="'+code+'">'+extra+'<label><input type="checkbox" name="confirmed" value="yes" required> '+esc(notice)+'</label><button>'+esc(label)+'</button></form>':"";
+  if(!d.managed)return {managed:false,html:'<section class="panel"><h2>Retiro en tienda y efectivo</h2><p>Se abrirá la preparación y se registrará el pago pendiente, sin realizar ningún cobro. Confirma la ubicación y el acuerdo con el cliente antes de continuar.</p>'+form("CONFIGURE","Configurar retiro y efectivo","El cliente acordó retirar en esta ubicación y pagar en efectivo.")+'</section>'};
+  const pickupLabels:Record<string,string>={PENDING:"Por preparar",PREPARING:"En preparación",READY:"Listo para retirar",DELIVERED:"Retiro registrado",CANCELLED:"Cancelado"};
+  const payLabels:Record<string,string>={PENDING:"Pendiente de recibir efectivo",PAID:"Efectivo registrado",CANCELLED:"Cancelado",REFUNDED:"Reembolsado",PARTIALLY_REFUNDED:"Reembolso parcial"};
+  const payment=d.payment?'<p>Pago: '+esc(payLabels[d.payment.status]||d.payment.status)+' · '+esc(hnlMinor(d.payment.amountMinor,d.payment.currency))+'</p>'+(d.payment.reference?'<p>Referencia: '+esc(d.payment.reference)+'</p>':''):'<p>El estado financiero requiere permiso de lectura.</p>';
+  const payFields='<label>Importe recibido en lempiras<input name="amount" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2})?" placeholder="'+esc((Number(d.payment?.amountMinor||0)/100).toFixed(2))+'"></label><label>Referencia de constancia<input name="reference" maxlength="160" required></label>';
+  return {managed:true,html:'<section class="panel"><h2>Retiro en tienda</h2><p>Preparación: '+esc(pickupLabels[d.pickup.status]||d.pickup.status)+' · Envío L 0.00</p>'+payment+(d.reservationReview?'<p>La reserva necesita revisión de inventario. No registres efectivo ni retires mercancía.</p>':'')+'<p>Estados separados. Registrar efectivo no emite factura ni confirma el retiro.</p>'+
+    form("PREPARING","Iniciar preparación","Confirmo que inicia la preparación de la prenda.")+
+    form("READY","Marcar listo para retirar","Verifiqué la prenda reservada y está lista.")+
+    form("PAY_CASH","Registrar efectivo recibido","Recibí físicamente el importe indicado.",payFields)+
+    form("COLLECT","Registrar retiro físico","Entregué la prenda al cliente y el pago está registrado.")+
+    form("CANCEL","Cancelar retiro y liberar reserva","El cliente no retirará la prenda y no se recibió efectivo.",'<label>Motivo<input name="reason" maxlength="240" required></label>')+'</section>'};
+}
+
 async function phoneReceipt(id:number,session:Session){
   const r=await api("/v1/internal/orders/phone/"+id,{cookieHeader:session.cookieHeader});
   const o=r.response?.ok&&r.body.order;
@@ -537,8 +558,9 @@ async function phoneReceipt(id:number,session:Session){
   const confirm=r.body.canConfirm&&!isExpired?'<section class="panel"><h2>Confirmar acuerdo con el cliente</h2><p>La reserva dejará de vencer automáticamente. No registra pago ni entrega.</p><form method="post" action="'+action+'" class="toolbar phone-form">'+hidden+'<input type="hidden" name="status" value="CONFIRMED"><label><input type="checkbox" name="confirmed" value="yes" required> El cliente confirmó el pedido.</label><button>Confirmar pedido</button></form></section>':"";
   const cancel=r.body.canCancel?'<section class="panel"><h2>Cancelar reserva</h2><p>Devuelve las piezas al inventario disponible sin registrar devolución de dinero.</p><form method="post" action="'+action+'" class="toolbar phone-form">'+hidden+'<input type="hidden" name="status" value="CANCELLED"><label>Motivo<input name="reason" required maxlength="240"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que el pedido no se concretará.</label><button>Cancelar y liberar reserva</button></form></section>':"";
   const state:Record<string,string>={PENDING_CONFIRMATION:"Pendiente de confirmación",CONFIRMED:"Cliente confirmó",CANCELLED:"Cancelado",PROCESSING:"En preparación",READY:"Listo",SHIPPED:"Enviado",DELIVERED:"Entregado",COMPLETED:"Completado"};
-  const help=r.body.linkedWorkflow?'<p>Este pedido tiene gestión de pago o entrega asociada. Usa el flujo correspondiente; no se permiten acciones rápidas aquí.</p>':o.status==="CONFIRMED"?'<p>Reserva confirmada; no vence automáticamente. Pago y entrega no se registran aquí.</p>':isExpired?'<p>La reserva venció; no la confirmes. Actualiza para consultar el estado.</p>':o.cancellationReason==="reservation_expired"?'<p>La reserva venció y se liberó.</p>':"";
-  return html(shell(phoneHeading+'<section class="panel"><h2>Pedido '+esc(o.orderNumber)+'</h2><p>Estado: '+esc(state[o.status]||o.status)+' <span class="meta">'+esc(o.status)+'</span></p><p>Cliente: '+esc(o.customer?.name||"Sin nombre")+' · '+esc(o.customer?.phone||"Sin teléfono")+'</p>'+lines+'<h3>'+esc(hnlMinor(o.grandTotalMinor,o.currency))+'</h3>'+deadline+help+'<p>Este registro no constituye una constancia de pago ni de entrega.</p><a href="/orders/phone?locationId='+Number(o.locationId)+'">Volver a pedidos telefónicos</a></section>'+confirm+cancel,session));
+  const pickup=await phonePickupPanel(id,session);
+  const help=pickup.managed?"<p>Preparación, efectivo y retiro se registran por separado.</p>":r.body.linkedWorkflow?'<p>Este pedido tiene gestión de pago o entrega asociada. Usa el flujo correspondiente; no se permiten acciones rápidas aquí.</p>':o.status==="CONFIRMED"?'<p>Reserva confirmada; no vence automáticamente. Pago y entrega no se registran aquí.</p>':isExpired?'<p>La reserva venció; no la confirmes. Actualiza para consultar el estado.</p>':o.cancellationReason==="reservation_expired"?'<p>La reserva venció y se liberó.</p>':"";
+  return html(shell(phoneHeading+'<section class="panel"><h2>Pedido '+esc(o.orderNumber)+'</h2><p>Estado: '+esc(state[o.status]||o.status)+' <span class="meta">'+esc(o.status)+'</span></p><p>Cliente: '+esc(o.customer?.name||"Sin nombre")+' · '+esc(o.customer?.phone||"Sin teléfono")+'</p>'+lines+'<h3>'+esc(hnlMinor(o.grandTotalMinor,o.currency))+'</h3>'+deadline+help+'<p>El resumen del pedido por sí solo no acredita pago ni entrega.</p><a href="/orders/phone?locationId='+Number(o.locationId)+'">Volver a pedidos telefónicos</a></section>'+confirm+cancel+pickup.html,session));
 }
 
 async function confirmPhone(fd:FormData,session:Session){
@@ -568,7 +590,7 @@ async function ordersPage(url:URL,session:Session){
   };
   const cards=rows.length?rows.map((r:any)=>{
     const targets=next[String(r.status)]||[];
-    const form=targets.length
+    const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.id)+'">Gestionar retiro telefónico</a></p>':targets.length
       ?'<form method="post" action="/orders/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="240" placeholder="Opcional"></label><button>Actualizar</button></form>'
       :"";
     return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+'</article>';
@@ -1638,7 +1660,7 @@ async function fulfillmentPage(url:URL,session:Session){
   };
   const cards=rows.length?rows.map((r:any)=>{
     const targets=next[String(r.status)]||[];
-    const form=targets.length?'<form method="post" action="/fulfillment/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="300"></label><button>Actualizar</button></form>':"";
+    const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.order_id)+'">Gestionar retiro telefónico</a></p>':targets.length?'<form method="post" action="/fulfillment/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="300"></label><button>Actualizar</button></form>':"";
     return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay entregas.</div>';
   return shell('<div class="eyebrow">Entregas</div><h1>Preparación y despacho</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
@@ -2876,6 +2898,20 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
 
 
     if(url.pathname==="/orders/phone"&&req.method==="GET")return html(await phonePage(url,session));
+    const phonePickupMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)\/pickup-cash$/);
+    if(phonePickupMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(phonePickupMatch[1]),action=String(fd.get("action")||"");
+      const amount=String(fd.get("amount")||"").trim().replace(",",".");
+      const parts=amount.split(".");
+      const amountMinor=/^\d{1,12}(\.\d{1,2})?$/.test(amount)?Number(parts[0])*100+Number((parts[1]||"").padEnd(2,"0")):null;
+      const r=await api("/v1/internal/orders/phone/"+id+"/pickup-cash",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{action,confirmed:true,amountMinor,reference:String(fd.get("reference")||"").trim(),reason:String(fd.get("reason")||"").trim()}});
+      if(r.response?.ok)return redirect("/orders/phone/receipt/"+id);
+      const msg:Record<string,string>={amount_mismatch:"El importe no coincide con el pedido. No se registró efectivo.",payment_evidence_conflict:"Ya existe un registro con otros datos. Revisa el pedido.",action_not_available:"La acción no corresponde al estado actual."};
+      return html(shell(phoneHeading+'<p>'+esc(msg[r.body?.error]||"No se confirmó la acción. Consulta el estado antes de volver a intentar.")+'</p><a href="/orders/phone/receipt/'+id+'">Consultar pedido</a>',session),r.response?.status||503);
+    }
     const phoneStatusMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)\/status$/);
     if(phoneStatusMatch&&req.method==="POST"){
       const fd=await req.formData();
