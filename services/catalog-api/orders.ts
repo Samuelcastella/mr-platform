@@ -686,7 +686,19 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
       SELECT id, order_number, status, grand_total_minor, currency, created_at
       FROM orders WHERE channel = 'PHONE' AND location_id = ${locationId}
       ORDER BY created_at DESC LIMIT 20`;
-    return json({ locations, variants, recent });
+    // Separate operational handoff from the last 20 orders. Do not infer a missed appointment.
+    const readyPickupPending = permissionAllowed(actor.grants, "payments.read", locationId) ? await db`
+      SELECT o.id, o.order_number, f.updated_at AS pickup_updated_at, count(*) OVER()::int AS total
+      FROM orders o JOIN fulfillments f ON f.order_id=o.id
+      JOIN checkout_sessions c ON c.order_id=o.id
+      JOIN payments p ON p.order_id=o.id AND p.checkout_session_id=c.id
+      WHERE o.location_id=${locationId} AND o.channel='PHONE' AND o.status='READY'
+        AND o.idempotency_key LIKE 'staff-phone:%' AND f.type='STORE_PICKUP' AND f.status='READY'
+        AND c.metadata->>'source'='staff_phone_pickup' AND c.payment_method='CASH'
+        AND p.method='CASH' AND p.provider='OFFLINE' AND p.status='PENDING'
+      ORDER BY f.updated_at, o.id LIMIT 50` : null;
+    return json({ locations, variants, recent, readyPickupPending,
+      readyPickupPendingTotal: readyPickupPending === null ? null : Number(readyPickupPending[0]?.total || 0) });
   }
 
   if (url.pathname === "/v1/internal/orders/phone" && req.method === "POST") {

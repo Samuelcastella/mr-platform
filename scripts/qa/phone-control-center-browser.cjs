@@ -110,6 +110,28 @@ const origin="https://127.0.0.1:3024";
    await mp.setViewportSize({width,height:844});
    assert.ok(await mp.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"cash count overflow "+width);
   }
-  console.log(kind+": registro telefónico, retiro, efectivo, recibo recargable, consulta de caja y constancia de arqueo; 320/390/1280 sin desbordamiento.");
+  await page.goto(origin+"/orders/phone?locationId="+process.env.MR_QA_PHONE_LOC);
+  const noShowLink="/orders/phone/receipt/"+process.env.MR_QA_NO_SHOW_ID;
+  const readySection=page.locator("section").filter({has:page.getByRole("heading",{name:"Retiros listos sin efectivo registrado"})});
+  await readySection.locator('a[href="'+noShowLink+'"]').click();
+  await page.getByText("Prenda apartada sin efectivo registrado.",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Cancelar retiro y liberar reserva"}).count(),0);
+  await mp.goto(origin+noShowLink);
+  await mp.getByText("Prenda apartada sin efectivo registrado.",{exact:false}).waitFor();
+  for(const width of [320,390,1280]){
+   await mp.setViewportSize({width,height:844});
+   assert.ok(await mp.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"no-show overflow "+width);
+  }
+  await mp.setViewportSize({width:390,height:844});
+  await mp.getByLabel("Motivo",{exact:true}).fill("DEMO inasistencia en móvil");
+  await mp.getByLabel("El cliente no retirará la prenda y no se recibió efectivo.").check();
+  await mp.getByRole("button",{name:"Cancelar retiro y liberar reserva"}).click();
+  await mp.getByText("Preparación: Cancelado",{exact:false}).waitFor();
+  await mp.reload();
+  assert.match(await mp.locator("main").innerText(),/CANCELLED/);
+  await mp.goto(origin+"/orders/phone?locationId="+process.env.MR_QA_PHONE_LOC);
+  const afterSection=mp.locator("section").filter({has:mp.getByRole("heading",{name:"Retiros listos sin efectivo registrado"})});
+  assert.equal(await afterSection.locator('a[href="'+noShowLink+'"]').count(),0);
+  console.log(kind+": registro telefónico, retiro, efectivo, recibo recargable, consulta de caja y constancia de arqueo e inasistencia sin efectivo; 320/390/1280 sin desbordamiento.");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

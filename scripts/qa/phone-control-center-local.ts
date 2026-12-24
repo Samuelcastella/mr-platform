@@ -176,6 +176,11 @@ try{
  ok(pays.every(x=>x.status===303),"doble registro mismo efectivo idempotente");
  ok((await op(pickup.id,s,"PAY_CASH",{amountMinor:3000,reference:"DEMO-otra"})).data.error==="payment_evidence_conflict","otra referencia no reemplaza evidencia");
  ok((await op(pickup.id,a,"CANCEL",{reason:"DEMO"})).status===409,"no cancela pedido ya pagado");
+ const paidList=await request("/v1/internal/orders/phone-options?locationId="+locA,a);
+ ok(!paidList.data.readyPickupPending.some((x:any)=>Number(x.id)===pickup.id),"READY pagado no aparece en bandeja de efectivo pendiente");
+ const paidReceipt=await (await cf(pickupReceipt,a.jar)).text();
+ ok(paidReceipt.includes("remite a revisión; no canceles ni reembolses")&&!paidReceipt.includes("Cancelar retiro y liberar reserva"),"recibo pagado no ofrece cancelación rápida");
+
  const collected=await Promise.all([postPickup(a,"COLLECT"),postPickup(a,"COLLECT")]);
  ok(collected.every(x=>x.status===303),"doble retiro devuelve el mismo resultado");
  const [settled]=await db`SELECT o.status AS ord,f.status AS ful,p.status AS pay,p.amount_minor,p.external_reference FROM orders o JOIN fulfillments f ON f.order_id=o.id JOIN payments p ON p.order_id=o.id WHERE o.id=${pickup.id}`;
@@ -184,14 +189,46 @@ try{
  ok(Number(invPickup.quantity)===0&&Number(invPickup.reserved)===0,"retirada consume exactamente una pieza");
  ok(Number((await db`SELECT count(*) AS n FROM inventory_movements WHERE variant_id=${vPickup} AND movement_type='SALE'`)[0].n)===1,"una salida SALE tras retiro físico");
  ok(Number((await db`SELECT count(*) AS n FROM payment_status_history WHERE payment_id=${records.pid} AND to_status='PAID'`)[0].n)===1,"una constancia de pago");
+ // M04: a READY pickup without cash remains reserved until an authorized decision.
  const cancelled=(await request(path,s,payload(vCancel))).data.order;
- await patch(cancelled.id,s,change("CONFIRMED"));
- ok((await op(cancelled.id,a,"CONFIGURE")).status===200,"configura otro pedido DEMO");
- ok((await op(cancelled.id,a,"CANCEL",{reason:"DEMO cliente no llegó"})).status===200,"cancela retiro sin recibir dinero");
- ok((await op(cancelled.id,a,"CANCEL",{reason:"DEMO cliente no llegó"})).status===200,"cancelación repetida idempotente");
- const [cancelledState]=await db`SELECT o.status AS ord,f.status AS ful,p.status AS pay,c.status AS chk FROM orders o JOIN fulfillments f ON f.order_id=o.id JOIN payments p ON p.order_id=o.id JOIN checkout_sessions c ON c.order_id=o.id WHERE o.id=${cancelled.id}`;
+ ok((await patch(cancelled.id,s,change("CONFIRMED"))).status===200,"inasistencia DEMO confirma última prenda");
+ ok((await op(cancelled.id,mgr,"CONFIGURE")).status===200,"responsable acotado configura retiro DEMO");
+ const readyQueue=async(actor:any,loc=locA)=>request("/v1/internal/orders/phone-options?locationId="+loc+"&q=NO-COINCIDE",actor);
+ const hasReady=(r:any,oid:number)=>r.data.readyPickupPending?.some((x:any)=>Number(x.id)===oid);
+ ok(!hasReady(await readyQueue(s),cancelled.id),"retiro sin preparar no aparece como listo");
+ ok((await op(cancelled.id,mgr,"PREPARING")).status===200&&(await op(cancelled.id,mgr,"READY")).status===200,"retiro DEMO listo sin efectivo");
+ const readyList=await readyQueue(s);
+ ok(hasReady(readyList,cancelled.id)&&readyList.data.readyPickupPendingTotal>=1,"bandeja separada muestra listo sin efectivo, sin depender de búsqueda SKU");
+ ok(!hasReady(readyList,pickup.id)&&!JSON.stringify(readyList.data.readyPickupPending).includes("customer"),"bandeja excluye entregado pagado y datos personales");
+ ok((await readyQueue(s,locB)).status===403&&!hasReady(await readyQueue(a,locB),cancelled.id),"bandeja respeta ubicación");
+ const historyReady=await (await cf("/orders/phone?locationId="+locA+"&q=NO-COINCIDE",s.jar)).text();
+ ok(historyReady.includes("Retiros listos sin efectivo registrado")&&historyReady.includes("/orders/phone/receipt/"+cancelled.id)&&historyReady.includes("no vencen automáticamente"),"panel sugiere revisar sin inventar vencimiento");
+ const noShowPath="/orders/phone/receipt/"+cancelled.id;
+ const cashierReady=await (await cf(noShowPath,s.jar)).text();
+ const mgrReady=await (await cf(noShowPath,mgr.jar)).text();
+ ok(cashierReady.includes("solicita revisión al responsable autorizado")&&!cashierReady.includes("Cancelar retiro y liberar reserva"),"cajero no cancela desde recibo");
+ ok(mgrReady.includes("Prenda apartada sin efectivo registrado")&&mgrReady.includes("Cancelar retiro y liberar reserva"),"responsable autorizado ve acción explícita");
+ const webNoShow={channel:"WEB",locationId:locA,items:[{variantId:vCancel,quantity:1}]};
+ ok((await request(publicPath,null,webNoShow)).status===409,"WEB no puede vender última prenda lista");
+ ok((await op(cancelled.id,s,"CANCEL",{reason:"DEMO cliente no llegó"})).status===403,"cajero no cancela mediante API");
+ ok((await op(cancelled.id,mgr,"CANCEL",{reason:"DEMO cliente no llegó"},false)).status===403,"cancelación exige CSRF");
+ ok((await op(cancelled.id,mgr,"CANCEL")).status===400,"cancelación exige motivo");
+ const cancelReadyForm=new URLSearchParams({csrf:mgr.csrf,action:"CANCEL",confirmed:"yes",reason:"DEMO cliente no llegó"});
+ const noShowSubmit=()=>cf(noShowPath+"/pickup-cash",mgr.jar,cancelReadyForm);
+ const noShowResults=await Promise.all([noShowSubmit(),noShowSubmit()]);
+ ok(noShowResults.every(x=>x.status===303),"doble cancelación desde el recibo listo es idempotente");
+ const [cancelledState]=await db`SELECT o.status AS ord,f.status AS ful,p.status AS pay,c.status AS chk,p.id AS payment_id FROM orders o JOIN fulfillments f ON f.order_id=o.id JOIN payments p ON p.order_id=o.id JOIN checkout_sessions c ON c.order_id=o.id WHERE o.id=${cancelled.id}`;
  ok([cancelledState.ord,cancelledState.ful,cancelledState.pay,cancelledState.chk].every(x=>x==="CANCELLED"),"cancela orden, entrega, checkout y pago juntos");
- ok(Number((await db`SELECT reserved FROM inventory WHERE variant_id=${vCancel}`)[0].reserved)===0&&Number((await db`SELECT quantity FROM inventory WHERE variant_id=${vCancel}`)[0].quantity)===1,"cancelación libera pieza sin SALE");
+ const [noShowInv]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${vCancel} AND location_id=${locA}`;
+ ok(Number(noShowInv.quantity)===1&&Number(noShowInv.reserved)===0,"cancelación libera pieza física intacta");
+ ok(Number((await db`SELECT count(*) AS n FROM audit_events WHERE action='phone_pickup.cancel' AND resource_id=${String(cancelled.id)}`)[0].n)===1,"una auditoría de cancelación");
+ ok(Number((await db`SELECT count(*) AS n FROM payment_status_history WHERE payment_id=${Number(cancelledState.payment_id)} AND to_status='CANCELLED'`)[0].n)===1,"un evento de cancelación del pago pendiente");
+ ok(Number((await db`SELECT count(*) AS n FROM payment_status_history WHERE payment_id=${Number(cancelledState.payment_id)} AND to_status='PAID'`)[0].n)===0,"inasistencia nunca registra efectivo");
+ ok(Number((await db`SELECT count(*) AS n FROM inventory_movements WHERE variant_id=${vCancel} AND movement_type='SALE'`)[0].n)===0,"inasistencia no crea SALE");
+ ok(Number((await db`SELECT count(*) AS n FROM return_cases WHERE order_id=${cancelled.id}`)[0].n)===0,"inasistencia no crea devolución ni reembolso");
+ ok(!hasReady(await readyQueue(s),cancelled.id),"cancelado desaparece de bandeja");
+ ok((await op(cancelled.id,s,"PAY_CASH",{amountMinor:3000,reference:"DEMO tardío"})).status===409,"intento tardío de efectivo no revive el pedido");
+ ok((await request(publicPath,null,webNoShow)).status===201,"WEB vuelve a reservar la misma pieza tras inasistencia");
  const atomic=(await request(path,s,payload(vAtomic))).data.order;
  await patch(atomic.id,s,change("CONFIRMED"));
  // Disposable QA: simulate a failing payment write. PostgreSQL must roll back both earlier inserts.
@@ -319,6 +356,10 @@ try{
  ok(equal.status===201&&equal.data.review.expectedMinor==="3000"&&equal.data.review.differenceMinor==="0"&&!equal.data.review.reviewRequired,"coincidencia aritmética limpia en B no presume cierre");
  ok((await request(qcash,anal)).data.reviews.length===2,"constancia de otra sucursal no se filtra a la ubicación de analista");
  if(Bun.env.NODE_PATH){
+  const vBrowserNoShow=await variant("DEMO Phone Inasistencia móvil",locA);
+  const browserNoShow=(await request(path,s,payload(vBrowserNoShow))).data.order;
+  await patch(browserNoShow.id,s,change("CONFIRMED"));
+  ok((await op(browserNoShow.id,mgr,"CONFIGURE")).status===200&&(await op(browserNoShow.id,mgr,"PREPARING")).status===200&&(await op(browserNoShow.id,mgr,"READY")).status===200,"fixture de inasistencia móvil listo");
   // Secure session cookies deliberately remain enabled; use a dedicated local HTTPS relay.
   const dir=mkdtempSync(join(tmpdir(),"mr-phone-tls-"));
   let relay:ReturnType<typeof Bun.serve>|undefined;
@@ -330,12 +371,30 @@ try{
     const u=new URL(req.url);
     return fetch(center+u.pathname+u.search,{method:req.method,headers:req.headers,body:req.body,redirect:"manual"});
    }});
-   const browser=Bun.spawn({cmd:["node","scripts/qa/phone-control-center-browser.cjs"],env:{...Bun.env,MR_QA_PHONE_EMAIL:cashier.email,MR_QA_PHONE_PASSWORD:cashier.password,MR_QA_PHONE_LOC:String(locA),MR_QA_PHONE_VARIANT:String(vPrice),MR_QA_PHONE_ADMIN_EMAIL:admin.email,MR_QA_PHONE_ADMIN_PASSWORD:admin.password},stdout:"inherit",stderr:"inherit"});
+   const browser=Bun.spawn({cmd:["node","scripts/qa/phone-control-center-browser.cjs"],env:{...Bun.env,MR_QA_PHONE_EMAIL:cashier.email,MR_QA_PHONE_PASSWORD:cashier.password,MR_QA_PHONE_LOC:String(locA),MR_QA_PHONE_VARIANT:String(vPrice),MR_QA_NO_SHOW_ID:String(browserNoShow.id),MR_QA_PHONE_ADMIN_EMAIL:admin.email,MR_QA_PHONE_ADMIN_PASSWORD:admin.password},stdout:"inherit",stderr:"inherit"});
    ok(await browser.exited===0,"navegador HTTPS: recorrido móvil y escritorio");
   }finally{relay?.stop(true);rmSync(dir,{recursive:true,force:true});}
+  const browserNoShowResult=await request(path+"/"+browserNoShow.id+"/pickup-cash",a);
+  ok(browserNoShowResult.data.orderStatus==="CANCELLED"&&browserNoShowResult.data.payment.status==="CANCELLED","navegador cancela retiro listo sin efectivo");
+  const browserNoShowInv=(await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${vBrowserNoShow}`)[0];
+  ok(Number(browserNoShowInv.quantity)===1&&Number(browserNoShowInv.reserved)===0,"navegador recupera disponibilidad sin salida");
+  ok((await request(publicPath,null,{channel:"WEB",locationId:locA,items:[{variantId:vBrowserNoShow,quantity:1}]})).status===201,"WEB reserva pieza liberada por navegador");
   const browserOrders=await db`SELECT o.id,o.status,o.grand_total_minor FROM orders o JOIN order_items l ON l.order_id=o.id WHERE l.variant_id=${vPrice} AND o.channel='PHONE'`;
   ok(browserOrders.length===1&&Number(browserOrders[0].grand_total_minor)===3500&&browserOrders[0].status==="COMPLETED","navegador crea y retira pedido exacto de L35");
   ok(Number((await db`SELECT count(*) AS n FROM payments WHERE order_id=${browserOrders[0].id} AND status='PAID' AND amount_minor=3500`)[0].n)===1,"navegador registra efectivo DEMO L35 una vez");
  }
+ // Concurrency after cash-count/browser assertions: only one action wins under the Order lock.
+ const raceVariant=await variant("DEMO Phone Carrera inasistencia",locA);
+ const raceOrder=(await request(path,s,payload(raceVariant))).data.order;
+ await patch(raceOrder.id,s,change("CONFIRMED"));
+ ok((await op(raceOrder.id,mgr,"CONFIGURE")).status===200&&(await op(raceOrder.id,mgr,"PREPARING")).status===200&&(await op(raceOrder.id,mgr,"READY")).status===200,"fixture carrera efectivo/cancelación listo");
+ const race=await Promise.all([op(raceOrder.id,s,"PAY_CASH",{amountMinor:3000,reference:"DEMO carrera"}),op(raceOrder.id,mgr,"CANCEL",{reason:"DEMO inasistencia"})]);
+ ok(race.map(x=>x.status).sort().join(",")==="200,409","efectivo y cancelación concurrentes: sólo uno gana");
+ const raceState=(await request(path+"/"+raceOrder.id+"/pickup-cash",a)).data;
+ const raceInv=(await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${raceVariant}`)[0];
+ const raceWasPaid=race[0].status===200;
+ ok(raceWasPaid?raceState.orderStatus==="READY"&&raceState.payment.status==="PAID"&&Number(raceInv.reserved)===1:raceState.orderStatus==="CANCELLED"&&raceState.payment.status==="CANCELLED"&&Number(raceInv.reserved)===0,"ganador determina estado y reserva sin contradicción");
+ ok(Number(raceInv.quantity)===1&&Number((await db`SELECT count(*) AS n FROM inventory_movements WHERE variant_id=${raceVariant} AND movement_type='SALE'`)[0].n)===0,"carrera no genera SALE sin entrega");
+ ok(!hasReady(await readyQueue(s),raceOrder.id),"ni pagado ni cancelado queda en bandeja sin efectivo");
  console.log("PHONE CONTROL CENTER:",checks,"checks passed");
 }finally{child.kill();await child.exited;await db.close();}
