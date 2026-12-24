@@ -274,6 +274,24 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
     if (!["PROCESSING","READY","COMPLETED","CANCELLED"].includes(target)) return {error:"managed_phone_pickup",status:409};
   }
 
+  // Fulfillment owns preparation and handoff once it exists. Direct order
+  // status changes must not bypass its authorization or payment checks.
+  if(actor!=="fulfillment"&&["PROCESSING","READY","SHIPPED","DELIVERED","COMPLETED"].includes(target)){
+    const [delivery]=await tx`SELECT status FROM fulfillments WHERE order_id=${orderId}`;
+    if(delivery&&!(current==="DELIVERED"&&target==="COMPLETED"&&delivery.status==="DELIVERED"))
+      return {error:"fulfillment_transition_required",status:409};
+    // Legacy order-only sales remain compatible. A linked payment must be
+    // confirmed for the exact historical total before consuming stock.
+    if(!delivery&&current==="READY"&&["SHIPPED","COMPLETED"].includes(target)){
+      const [payment]=await tx`SELECT p.status,p.method,p.amount_minor,p.currency,o.grand_total_minor,o.currency AS order_currency
+        FROM payments p JOIN orders o ON o.id=p.order_id WHERE p.order_id=${orderId} FOR UPDATE OF p`;
+      const [checkout]=await tx`SELECT 1 AS present FROM checkout_sessions WHERE order_id=${orderId}`;
+      if((checkout&&!payment)||(payment&&(payment.status!=="PAID"||payment.method==="CASH_ON_DELIVERY"||
+        String(payment.currency)!==String(payment.order_currency)||String(payment.amount_minor)!==String(payment.grand_total_minor))))
+        return {error:"order_payment_required",status:409};
+    }
+  }
+
   // A generic order or fulfillment transition is not financial reconciliation.
   // The dedicated staff pickup flow already atomically cancels its pending payment.
   if(target==="CANCELLED"&&!managed){
@@ -841,6 +859,7 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
     const rows = await db`
       SELECT id, order_number, channel, status, currency, grand_total_minor, location_id,
              customer_name, customer_phone, created_at, updated_at,
+             EXISTS(SELECT 1 FROM fulfillments f WHERE f.order_id=orders.id) AS has_fulfillment,
              EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,
              (EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id)
                OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=orders.id)) AS cancellation_requires_review

@@ -81,6 +81,10 @@ jobs:
         env:
           PGDATABASE: mr_paid_cancel_demo
         run: bun --no-env-file run scripts/qa/paid-cancellation-local.ts
+      - name: Pickup payment guard and coordinated order transitions
+        env:
+          PGDATABASE: mr_pickup_payment_demo
+        run: bun --no-env-file run scripts/qa/pickup-payment-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo

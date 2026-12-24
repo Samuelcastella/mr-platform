@@ -658,17 +658,30 @@ export async function transitionFulfillmentInTx(
     };
   }
 
+  // A pickup is a direct handoff, never a courier dispatch.
+  if(f.type==="STORE_PICKUP"&&target==="DISPATCHED")
+    return {error:"pickup_dispatch_not_allowed",status:409};
+  if(f.type==="STORE_PICKUP"&&target==="DELIVERED"){
+    const [paid]=await tx`SELECT p.id FROM payments p JOIN orders o ON o.id=p.order_id
+      WHERE p.order_id=${Number(f.order_id)} AND p.status='PAID'
+        AND p.method IN ('CASH','BANK_TRANSFER') AND p.amount_minor=o.grand_total_minor
+        AND p.currency=o.currency FOR UPDATE OF p`;
+    if(!paid)return {error:"pickup_payment_required",status:409};
+  }
+
   // Never dispatch an unpaid prepaid order. COD is permitted only with a pending collection.
   if (target === "DISPATCHED") {
     const payments = await tx`
-      SELECT p.method, p.status, c.status AS collection_status
-      FROM payments p
+      SELECT p.method, p.status, c.status AS collection_status,
+             p.amount_minor=o.grand_total_minor AND p.currency=o.currency AS exact_payment,
+             c.expected_amount_minor=p.amount_minor AND c.currency=p.currency AS exact_collection
+      FROM payments p JOIN orders o ON o.id=p.order_id
       LEFT JOIN cod_collections c ON c.payment_id = p.id AND c.fulfillment_id = ${id}
       WHERE p.order_id = ${Number(f.order_id)}
       FOR UPDATE OF p`;
     const authorized = payments.some((p: any) =>
-      p.status === "PAID" ||
-      (p.method === "CASH_ON_DELIVERY" && p.status === "PENDING" && p.collection_status === "PENDING")
+      p.exact_payment === true && (p.status === "PAID" ||
+      (p.method === "CASH_ON_DELIVERY" && p.status === "PENDING" && p.collection_status === "PENDING" && p.exact_collection === true))
     );
     if (!authorized) return { error: "dispatch_payment_required", status: 409 };
   }
@@ -981,6 +994,8 @@ export async function handleFulfillment(
       SELECT f.id, f.order_id, o.order_number, o.location_id, f.type, f.status, f.provider,
              f.department, f.municipality, f.quoted_shipping_minor, f.currency,
              f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at,
+             EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.status='PAID'
+               AND p.method IN ('CASH','BANK_TRANSFER') AND p.amount_minor=o.grand_total_minor AND p.currency=o.currency) AS pickup_payment_confirmed,
              EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,
              (EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id)
              OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id)) AS cancellation_requires_review

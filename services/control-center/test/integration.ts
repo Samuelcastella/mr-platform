@@ -539,10 +539,16 @@ try {
   const cashFul=(await publicPost("/v1/fulfillments",{orderId:cashOrder.id,orderToken:cashOrder.token,type:"STORE_PICKUP"})).body.fulfillment;
   const cashCheckout=(await publicPost("/v1/checkouts",{orderId:cashOrder.id,orderToken:cashOrder.token,paymentMethod:"CASH"})).body.checkout;
   ok(cashCheckout.amountMinor===6000&&cashCheckout.payment.status==="PENDING","pedido real de prueba L60: cobro pendiente");
-  for(const status of ["PREPARING","READY","DELIVERED"]){
+  for(const status of ["PREPARING","READY"]){
     const step=await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status},"PATCH");
     ok(step.response.status===200,"retiro DEMO "+status);
   }
+  ok((await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status:"DELIVERED"},"PATCH")).response.status===409,"retiro sin cobro bloqueado");
+  ok((await adminPost("/v1/internal/payments/"+cashCheckout.payment.id+"/status",{status:"PAID",reason:"cash test"},"PATCH")).response.status===200,"cobro L60 confirmado");
+  ok((await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status:"DELIVERED"},"PATCH")).response.status===200,"retiro DEMO DELIVERED");
+  // Fault injection in disposable fixture: emulate legacy delivered order with
+  // unresolved payment. New production API cannot create this state.
+  await db`UPDATE payments SET status='PENDING' WHERE id=${cashCheckout.payment.id}`;
   const cashReturn=async(disposition:string)=>{
     const made=await publicPost("/v1/orders/"+cashOrder.id+"/returns",{orderToken:cashOrder.token,requestedResolution:"REFUND",reasonCode:"FIT",items:[{orderItemId:cashOrder.items[0].id,quantity:1}]});
     ok(made.response.status===201,"solicitud de una unidad");
@@ -564,8 +570,9 @@ try {
   ok(!unpaid.body.eligible&&unpaid.body.reason==="payment_not_paid","no se presenta reembolso de efectivo no cobrado");
   ok((await directStaff(fPath,ev,"demo-unpaid-key")).response.status===409,"no permite constancia antes del pago");
   ok((await adminPost(fPath,ev)).response.status===403,"credencial de servicio no puede registrar efectivo");
-  // Confirmación del cobro y cambio de precio actual: el reembolso sigue usando L30 histórico.
-  ok((await adminPost("/v1/internal/payments/"+cashCheckout.payment.id+"/status",{status:"PAID",reason:"cash test"},"PATCH")).response.status===200,"cobro L60 confirmado");
+  // Restore the previously confirmed fixture state without generating a second
+  // payment confirmation. The refund still uses the historical L30 price.
+  await db`UPDATE payments SET status='PAID' WHERE id=${cashCheckout.payment.id}`;
   await db`UPDATE product_variants SET price=80 WHERE id=${cashVariant.id}`;
   const quote=await staffRead(fPath);
   ok(quote.body.eligible&&quote.body.quote.amountMinor===3000&&quote.body.quote.collectedMinor===6000,"importe histórico L30, nunca precio actual L80");
@@ -609,8 +616,9 @@ try {
   const xo=(await publicPost("/v1/orders",{locationId:purchaseLocationId,channel:"WEB",customer:{name:"DEMO",phone:"0000-0000"},items:[{variantId:Number(exchangeVariant.id),quantity:2}]})).body.order;
   const xf=(await publicPost("/v1/fulfillments",{orderId:xo.id,orderToken:xo.token,type:"STORE_PICKUP"})).body.fulfillment;
   const xc=(await publicPost("/v1/checkouts",{orderId:xo.id,orderToken:xo.token,paymentMethod:"CASH"})).body.checkout;
-  for(const status of ["PREPARING","READY","DELIVERED"])ok((await adminPost("/v1/internal/fulfillments/"+xf.id+"/status",{status},"PATCH")).response.ok,"retiro cambio DEMO "+status);
+  for(const status of ["PREPARING","READY"])ok((await adminPost("/v1/internal/fulfillments/"+xf.id+"/status",{status},"PATCH")).response.ok,"retiro cambio DEMO "+status);
   ok((await adminPost("/v1/internal/payments/"+xc.payment.id+"/status",{status:"PAID",reason:"DEMO exchange"},"PATCH")).response.ok,"cobro L60 cambio DEMO");
+  ok((await adminPost("/v1/internal/fulfillments/"+xf.id+"/status",{status:"DELIVERED"},"PATCH")).response.ok,"retiro cambio DEMO DELIVERED");
   const snapshot=async()=> (await db`SELECT (SELECT count(*)::int FROM orders) AS orders,(SELECT count(*)::int FROM inventory_reservations) AS reservations,(SELECT count(*)::int FROM payments) AS payments,(SELECT count(*)::int FROM return_cash_receipts) AS receipts`)[0];
   const beforeExchange=await snapshot();
   const madeExchange=await publicPost("/v1/orders/"+xo.id+"/returns",{orderToken:xo.token,requestedResolution:"EXCHANGE",reasonCode:"FIT",items:[{orderItemId:xo.items[0].id,quantity:1}]});
