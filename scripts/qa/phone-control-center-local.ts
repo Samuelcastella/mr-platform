@@ -17,7 +17,7 @@ async function variant(name:string,loc:number){
  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${v},${loc},1,0)`;
  return v;
 }
-const vA=await variant("DEMO Phone Jean A",locA),vB=await variant("DEMO Phone Jean B",locB),vPrice=await variant("DEMO Phone Precio",locA),vExpire=await variant("DEMO Phone Vence",locA),vLinked=await variant("DEMO Phone Checkout",locA),vLegacy=await variant("DEMO Phone Histórico",locA),vPickup=await variant("DEMO Phone Retiro",locA),vCancel=await variant("DEMO Phone Retiro cancelado",locA),vAtomic=await variant("DEMO Phone Retiro rollback",locA);
+const vA=await variant("DEMO Phone Jean A",locA),vB=await variant("DEMO Phone Jean B",locB),vPrice=await variant("DEMO Phone Precio",locA),vExpire=await variant("DEMO Phone Vence",locA),vLinked=await variant("DEMO Phone Checkout",locA),vLegacy=await variant("DEMO Phone Histórico",locA),vPickup=await variant("DEMO Phone Retiro",locA),vCancel=await variant("DEMO Phone Retiro cancelado",locA),vAtomic=await variant("DEMO Phone Retiro rollback",locA),vHistorical=await variant("DEMO Caja histórico",locA),vTransfer=await variant("DEMO Caja transferencia",locA),vMissing=await variant("DEMO Caja sin evento",locA);
 async function staff(role:string,location:number|null){
  const email=role.toLowerCase()+suffix+"@example.test",password="QA-"+crypto.randomUUID()+"-9x!";
  const hash=await Bun.password.hash(password,{algorithm:"argon2id"});
@@ -26,7 +26,7 @@ async function staff(role:string,location:number|null){
  await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type,scope_location_id) VALUES(${uid},${rid},${location===null?"GLOBAL":"LOCATION"},${location})`;
  return {uid,email,password};
 }
-const cashier=await staff("CASHIER",locA),admin=await staff("ADMIN",null), viewer=await staff("INVENTORY_OPERATOR",locA);
+const cashier=await staff("CASHIER",locA),admin=await staff("ADMIN",null), viewer=await staff("INVENTORY_OPERATOR",locA),analyst=await staff("ANALYST",locA);
 const child=Bun.spawn({cmd:["bun","--no-env-file","run","services/control-center/index.ts"],env:{...Bun.env,PORT:"3023",CATALOG_API_URL:apiBase},stdout:"ignore",stderr:"inherit"});
 const cf=async(path:string,jar:string,body?:URLSearchParams)=>fetch(center+path,{method:body?"POST":"GET",headers:{cookie:jar},body,redirect:"manual"});
 async function centerLogin(u:any){
@@ -47,7 +47,7 @@ function payload(v:number,loc=locA,price=3000){return {locationId:loc,expectedPr
 const publicPath="/v1/orders",path="/v1/internal/orders/phone";
 try{
  for(let i=0;i<60;i++){try{if((await fetch(center+"/ready")).ok)break;}catch{}await Bun.sleep(100);}
- const s=await centerLogin(cashier),a=await centerLogin(admin),v=await centerLogin(viewer);
+ const s=await centerLogin(cashier),a=await centerLogin(admin),v=await centerLogin(viewer),anal=await centerLogin(analyst);
  ok((await (await cf("/orders",s.jar)).text()).includes("Registrar pedido por teléfono"),"cajero acotado puede acceder desde Pedidos");
  const options=await request("/v1/internal/orders/phone-options?locationId="+locA,s);
  ok(options.status===200&&options.data.locations.length===1&&Number(options.data.locations[0].id)===locA,"solo ubicación asignada");
@@ -206,6 +206,78 @@ try{
  await db`UPDATE inventory_reservations SET expires_at=NOW()-INTERVAL '1 minute' WHERE order_id=${atomic.id}`;
  ok((await request(path+"/"+atomic.id+"/pickup-cash",a)).data.reservationReview,"reserva inconsistente solicita revisión");
  ok((await op(atomic.id,a,"PREPARING")).status===409,"no continúa retiro si reserva no está íntegra");
+ // M03/M09 caja: source evidence from the actual managed pickup and refund flow above.
+ const cashPath="/v1/internal/reports/cash-log";
+ const cbase=await request(cashPath,anal);
+ ok(cbase.status===200&&cbase.data.locations.length===1&&Number(cbase.data.locations[0].id)===locA,"analista caja sólo ubicación asignada");
+ const today=cbase.data.today;
+ const qcash=cashPath+"?locationId="+locA+"&date="+today;
+ // Positive second-location receipt proves aggregation isolation, not merely URL authorization.
+ ok((await patch(bOrder.id,a,change("CONFIRMED"))).status===200,"confirma pedido DEMO de segunda ubicación");
+ ok((await op(bOrder.id,a,"CONFIGURE")).status===200&&(await op(bOrder.id,a,"PREPARING")).status===200&&(await op(bOrder.id,a,"READY")).status===200&&(await op(bOrder.id,a,"PAY_CASH",{amountMinor:3000,reference:"DEMO CAJA B"})).status===200,"efectivo registrado en ubicación B");
+ ok((await request(cashPath+"?locationId="+locB+"&date="+today,a)).data.report.received_minor==="3000","admin ve caja B independiente");
+ ok((await request(cashPath,null)).status===401,"consulta requiere sesión individual");
+ ok((await request(qcash,s)).status===403,"cajero sin reports.read no consulta caja");
+ ok((await request(cashPath+"?locationId="+locB+"&date="+today,anal)).status===403,"caja de otra ubicación bloqueada");
+ ok((await request(cashPath+"?locationId="+locA+"&date=2026-02-30",anal)).status===400,"fecha imposible rechazada");
+ ok((await request(cashPath+"?locationId="+locA+"&date=2099-01-01",anal)).status===400,"fecha futura rechazada");
+ ok((await request(qcash,anal)).data.report.received_minor==="3000","efectivo telefónico registrado de L30");
+ async function legacyPayment(variant:number,method:string,paid:boolean){
+  const o=(await request(publicPath,null,{channel:"WEB",locationId:locA,items:[{variantId:variant,quantity:1}]})).data.order;
+  const ck=await request("/v1/checkouts",null,{orderId:o.id,orderToken:o.token,paymentMethod:method});
+  if(ck.status!==201)throw new Error("fixture checkout");
+  const paymentId=ck.data.checkout.payment.id;
+  if(paid)ok((await request("/v1/internal/payments/"+paymentId+"/status",a,{status:"PAID",reason:"DEMO histórico"},crypto.randomUUID(),true,"PATCH")).status===200,"fixture histórico pagado");
+  return paymentId;
+ }
+ const historical=await legacyPayment(vHistorical,"CASH",true);
+ await legacyPayment(vTransfer,"BANK_TRANSFER",true);
+ const noEvent=await legacyPayment(vMissing,"CASH",false);
+ await db`UPDATE payments SET status='PAID' WHERE id=${noEvent}`;
+ const [orderLine]=await db`SELECT id FROM order_items WHERE order_id=${pickup.id}`;
+ const createdReturn=await request("/v1/internal/returns",a,{orderId:pickup.id,requestedResolution:"REFUND",reasonCode:"FIT",items:[{orderItemId:Number(orderLine.id),quantity:1}]});
+ ok(createdReturn.status===201,"solicitud de devolución sobre retiro PHONE real DEMO");
+ const ret=createdReturn.data.returnCase,retPath="/v1/internal/returns/"+ret.id;
+ ok((await request(retPath+"/approve",a,{})).status===200,"devolución aprobada");
+ ok((await request(retPath+"/receive",a,{locationId:locA})).status===201,"recepción física DEMO");
+ ok((await request(retPath+"/inspect",a,{items:[{returnItemId:ret.items[0].id,dispositions:[{disposition:"RESTOCK",quantity:1,notes:"DEMO"}]}]})).status===201,"inspección DEMO");
+ ok((await request(retPath+"/complete",a,{})).status===200,"cierre físico sin reembolso");
+ const beforeRefund=(await request(qcash,anal)).data.report;
+ ok(beforeRefund.refunded_minor==="0"&&beforeRefund.unresolved_returns_count==="1","pendiente de reintegro no se cuenta como salida");
+ ok(beforeRefund.review_minor==="3000"&&beforeRefund.review_count==="1"&&beforeRefund.received_minor==="3000","histórico sin constancia separado; transferencia excluida");
+ ok(beforeRefund.missing_paid_history_count==="1","pagado sin evento requiere revisión");
+ ok(beforeRefund.pending_minor==="6000"&&beforeRefund.pending_count==="2","pendientes actuales exactos, no ingresos");
+ const quote=await request(retPath+"/cash-receipt",a);
+ ok(quote.status===200&&quote.data.quote.amountMinor===3000,"constancia de devolución usa precio original");
+ const refundKey=crypto.randomUUID(),refundPayload={amountMinor:3000,disbursed:true,disbursedOn:today,receiptReference:"DEMO-CAJA-"+crypto.randomUUID().slice(0,8)};
+ const receipts=await Promise.all([request(retPath+"/cash-receipt",a,refundPayload,refundKey),request(retPath+"/cash-receipt",a,refundPayload,refundKey)]);
+ ok(receipts.map(x=>x.status).sort().join(",")==="200,201","reembolso efectivo DEMO idempotente");
+ const report=(await request(qcash,anal)).data.report;
+ ok(report.received_minor==="3000"&&report.refunded_minor==="3000"&&report.net_minor==="0"&&report.refund_count==="1","entrada L30 devolución L30, diferencia cero");
+ ok(report.unresolved_returns_count==="0"&&report.record_count==="3"&&report.records.length===3,"cada registro una vez y pendiente resuelto");
+ ok(!JSON.stringify(report).includes("DEMO Cliente")&&!JSON.stringify(report).includes("00000000")&&!JSON.stringify(report).includes(refundPayload.receiptReference),"reporte excluye PII y referencia privada");
+ // DEMO: move the historical payment event to yesterday's Honduras day; pending totals are current.
+ const yesterday=new Date(Date.parse(today+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+ await db`UPDATE payment_status_history SET created_at=(${yesterday}::date::timestamp AT TIME ZONE 'America/Tegucigalpa')+INTERVAL '23 hours' WHERE payment_id=${historical} AND to_status='PAID'`;
+ const yesterdayReport=(await request(cashPath+"?locationId="+locA+"&date="+yesterday,anal)).data.report;
+ ok(yesterdayReport.review_minor==="3000"&&yesterdayReport.received_minor==="0"&&yesterdayReport.pending_minor==="6000","día Honduras incluye 23:00 local, pendientes actuales separados");
+ await db`INSERT INTO payment_status_history(payment_id,from_status,to_status,actor,reason,created_at) VALUES(${historical},'PENDING','PAID','service:DEMO','DEMO duplicado',(${yesterday}::date::timestamp AT TIME ZONE 'America/Tegucigalpa')+INTERVAL '23 hours 1 minute')`;
+ const duplicateHistory=(await request(cashPath+"?locationId="+locA+"&date="+yesterday,anal)).data.report;
+ ok(duplicateHistory.review_count==="1"&&duplicateHistory.review_minor==="3000","evento PAID histórico duplicado no suma dos veces");
+ const todayReport=(await request(qcash,anal)).data.report;
+ ok(todayReport.review_minor==="0"&&todayReport.received_minor==="3000"&&todayReport.refunded_minor==="3000","histórico no duplica entre días");
+ const cashPanel=await (await cf("/reports/cash-log?locationId="+locA+"&date="+today,anal.jar)).text();
+ ok(cashPanel.includes("Movimientos de caja")&&cashPanel.includes("Entradas con constancia")&&cashPanel.includes("Pendientes actuales")&&cashPanel.includes("L 30.00"),"Control Center muestra consulta real a analista");
+ ok(!(await (await cf("/orders",s.jar)).text()).includes("Consulta de caja"),"cajero sin permiso no ve acceso a caja");
+ // DEMO only: represent receipt reported today for refund physically delivered yesterday.
+ await db`UPDATE orders SET created_at=(${yesterday}::date::timestamp AT TIME ZONE 'America/Tegucigalpa') WHERE id=${pickup.id}`;
+ await db`UPDATE payment_status_history SET created_at=(${yesterday}::date::timestamp AT TIME ZONE 'America/Tegucigalpa')+INTERVAL '1 hour' WHERE payment_id=${records.pid} AND to_status='PAID'`;
+ await db`UPDATE return_cash_receipts SET disbursed_on=${yesterday}::date WHERE return_case_id=${ret.id}`;
+ const late=(await request(qcash,anal)).data.report;
+ ok(late.received_minor==="0"&&late.refunded_minor==="3000"&&late.net_minor==="-3000"&&late.refund_other_day_count==="1","registro tardío: salida documentada hoy, entrega declarada ayer");
+ const prior=(await request(cashPath+"?locationId="+locA+"&date="+yesterday,anal)).data.report;
+ ok(prior.received_minor==="3000"&&prior.refunded_minor==="0"&&prior.net_minor==="3000","entrada anterior no se descuenta otra vez en día físico declarado");
+
  if(Bun.env.NODE_PATH){
   // Secure session cookies deliberately remain enabled; use a dedicated local HTTPS relay.
   const dir=mkdtempSync(join(tmpdir(),"mr-phone-tls-"));

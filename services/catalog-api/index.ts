@@ -18,6 +18,7 @@ import { ensureCustomersSchema, handleCustomers } from "./customers";
 import { ensureProcurementSchema, handleProcurement } from "./procurement";
 import { ensureReturnsSchema, handleReturns } from "./returns";
 import { ensureReturnCashSchema, handleReturnCash } from "./return-cash-reconciliation";
+import { handleCashLog } from "./cash-log";
 import { ensureInventoryAdjustmentsSchema, handleInventoryAdjustments } from "./inventory-adjustments";
 import { ensureHealthDeskSchema, handleHealthDesk } from "./health-desk";
 import { ensureSellerFoundationSchema, handleSellerFoundation } from "./seller-foundation";
@@ -246,6 +247,9 @@ const server=Bun.serve({
 
     const procurementResponse = await handleProcurement(req, url, db);
     if (procurementResponse) return procurementResponse;
+
+    const cashLogResponse=await handleCashLog(req,url,db);
+    if(cashLogResponse)return cashLogResponse;
 
     const returnCashResponse=await handleReturnCash(req,url,db);
     if(returnCashResponse)return returnCashResponse;

@@ -81,6 +81,19 @@ const origin="https://127.0.0.1:3024";
    await mp.setViewportSize({width,height:844});
    assert.ok(await mp.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"pickup overflow "+width);
   }
-  console.log(kind+": registro telefónico, retiro, efectivo y recibo real recargable; 320/390/1280 sin desbordamiento.");
+  await mp.setViewportSize({width:1280,height:844});
+  await mp.getByRole("link",{name:"Consulta de caja",exact:true}).click();
+  await mp.getByLabel("Ubicación").selectOption(process.env.MR_QA_PHONE_LOC);
+  await mp.getByRole("button",{name:"Consultar movimientos"}).click();
+  await mp.getByRole("heading",{name:"Últimos 50 movimientos del día"}).waitFor();
+  assert.match(await mp.locator("main").innerText(),/Entradas con constancia/);
+  assert.match(await mp.locator("main").innerText(),/L 5\.00/);
+  assert.match(await mp.locator("main").innerText(),/L 30\.00/);
+  assert.match(await mp.locator("main").innerText(),/L 35\.00/);
+  for(const width of [320,390,1280]){
+   await mp.setViewportSize({width,height:844});
+   assert.ok(await mp.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"cash log overflow "+width);
+  }
+  console.log(kind+": registro telefónico, retiro, efectivo, recibo recargable y consulta de caja; 320/390/1280 sin desbordamiento.");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
