@@ -468,6 +468,15 @@ export async function handleCheckout(req: Request, url: URL, db: DB, clean: (v: 
     if (managed) return json({error:"managed_phone_pickup"},409);
 
     const result: any = await db.begin(async (tx: DB) => {
+      // Match Order-first lock hierarchy used by cancellation/checkout.
+      const [order]=await tx`SELECT o.id,o.status FROM orders o JOIN payments p ON p.order_id=o.id
+        WHERE p.id=${id} FOR UPDATE OF o`;
+      if(!order)return {error:"not_found",status:404};
+      if(target==="PAID"&&["CANCELLED","PENDING_CONFIRMATION"].includes(order.status)){
+        await writeAuditEvent(tx,{...auditActor(auth.actor),action:"payment.confirmation_requires_review",resourceType:"Payment",
+          resourceId:id,locationId:Number(locationRows[0].location_id),outcome:"FAILURE",reason:"payment_order_requires_review"});
+        return {error:"payment_order_requires_review",status:409};
+      }
       const rows = await tx`
         SELECT id, status
         FROM payments

@@ -77,6 +77,10 @@ jobs:
           PGDATABASE: mr_recovery_demo
           MR_QA_BROWSER: webkit
         run: bun --no-env-file run scripts/qa/checkout-recovery-local.ts
+      - name: Paid cancellation guard and real Control Center return flow
+        env:
+          PGDATABASE: mr_paid_cancel_demo
+        run: bun --no-env-file run scripts/qa/paid-cancellation-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo

@@ -470,7 +470,8 @@ function opsNotice(url:URL){
     created:"Creado correctamente.",
     updated:"Actualizado correctamente.",
     action:"Acción completada.",
-    error:"No se pudo completar la acción."
+    error:"No se pudo completar la acción.",
+    cancellation_review:"Este pedido tiene gestión de pago asociada. Requiere revisión financiera antes de cancelar; no se ha registrado ningún reembolso."
   };
   return messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 }
@@ -630,11 +631,12 @@ async function ordersPage(url:URL,session:Session){
     CANCELLED:[]
   };
   const cards=rows.length?rows.map((r:any)=>{
-    const targets=next[String(r.status)]||[];
+    const targets=(next[String(r.status)]||[]).filter(x=>x!=="CANCELLED"||!r.cancellation_requires_review);
     const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.id)+'">Gestionar retiro telefónico</a></p>':targets.length
       ?'<form method="post" action="/orders/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="240" placeholder="Opcional"></label><button>Actualizar</button></form>'
       :"";
-    return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+'</article>';
+    const cancellationHelp=r.cancellation_requires_review&&!r.managed_phone_pickup&&["PENDING_CONFIRMATION","CONFIRMED","PROCESSING","READY"].includes(r.status)?'<p>Cancelación con gestión de pago: requiere revisión financiera. No implica un reembolso.</p>':"";
+    return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+cancellationHelp+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay pedidos.</div>';
   return shell('<div class="eyebrow">Pedidos</div><h1>Ventas y estados de pedido</h1>'+phoneLink(session)+cashLogLink(session)+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
 }
@@ -1700,9 +1702,10 @@ async function fulfillmentPage(url:URL,session:Session){
     RETURNING:["RETURNED"]
   };
   const cards=rows.length?rows.map((r:any)=>{
-    const targets=next[String(r.status)]||[];
+    const targets=(next[String(r.status)]||[]).filter(x=>x!=="CANCELLED"||!r.cancellation_requires_review);
     const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.order_id)+'">Gestionar retiro telefónico</a></p>':targets.length?'<form method="post" action="/fulfillment/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="300"></label><button>Actualizar</button></form>':"";
-    return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+'</article>';
+    const cancellationHelp=r.cancellation_requires_review&&!r.managed_phone_pickup&&["PENDING","PREPARING","READY"].includes(r.status)?'<p>Cancelación con gestión de pago: requiere revisión financiera. No implica un reembolso.</p>':"";
+    return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+cancellationHelp+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay entregas.</div>';
   return shell('<div class="eyebrow">Entregas</div><h1>Preparación y despacho</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
 }
@@ -3806,7 +3809,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
         body:{status:String(fd.get("status")||""),reason:String(fd.get("reason")||"").trim()||null}
       });
-      return redirect("/orders?n="+catalogResult(result,"action"));
+      return redirect("/orders?n="+(result.body?.error==="cancellation_requires_payment_review"?"cancellation_review":catalogResult(result,"action")));
     }
 
     if(url.pathname==="/customers"&&req.method==="POST"){
@@ -4022,7 +4025,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
         body:{status:String(fd.get("status")||""),reason:String(fd.get("reason")||"").trim()||null}
       });
-      return redirect("/fulfillment?n="+catalogResult(result,"action"));
+      return redirect("/fulfillment?n="+(result.body?.error==="cancellation_requires_payment_review"?"cancellation_review":catalogResult(result,"action")));
     }
 
     const cashReceiptAction=url.pathname.match(/^\/returns\/(\d+)\/cash-receipt$/);

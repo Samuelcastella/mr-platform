@@ -274,6 +274,14 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
     if (!["PROCESSING","READY","COMPLETED","CANCELLED"].includes(target)) return {error:"managed_phone_pickup",status:409};
   }
 
+  // A generic order or fulfillment transition is not financial reconciliation.
+  // The dedicated staff pickup flow already atomically cancels its pending payment.
+  if(target==="CANCELLED"&&!managed){
+    const [linked]=await tx`SELECT EXISTS(SELECT 1 FROM checkout_sessions WHERE order_id=${orderId})
+      OR EXISTS(SELECT 1 FROM payments WHERE order_id=${orderId}) AS present`;
+    if(linked?.present)return {error:"cancellation_requires_payment_review",status:409};
+  }
+
   if (target === "CONFIRMED") {
     if(await expireOrderIfDueInTx(tx,orderId))
       return { error:"reservation_expired",status:409,current:"CANCELLED" };
@@ -285,7 +293,7 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
 
   if (target === "CANCELLED") {
     await releaseReservations(tx, orderId, "RELEASED");
-    if(current==="PENDING_CONFIRMATION"&&actor!=="fulfillment")
+    if(["PENDING_CONFIRMATION","CONFIRMED"].includes(current)&&actor!=="fulfillment")
       await cancelPendingFulfillmentWithoutCheckout(tx,orderId,actor,reason||"order_cancelled");
 
   }
@@ -833,7 +841,9 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
     const rows = await db`
       SELECT id, order_number, channel, status, currency, grand_total_minor, location_id,
              customer_name, customer_phone, created_at, updated_at,
-             EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup
+             EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,
+             (EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id)
+               OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=orders.id)) AS cancellation_requires_review
       FROM orders
       WHERE (${status || null}::text IS NULL OR status = ${status || null}::text)
       ORDER BY created_at DESC
