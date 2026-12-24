@@ -26,7 +26,7 @@ async function staff(role:string,location:number|null){
  await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type,scope_location_id) VALUES(${uid},${rid},${location===null?"GLOBAL":"LOCATION"},${location})`;
  return {uid,email,password};
 }
-const cashier=await staff("CASHIER",locA),admin=await staff("ADMIN",null), viewer=await staff("INVENTORY_OPERATOR",locA),analyst=await staff("ANALYST",locA);
+const cashier=await staff("CASHIER",locA),admin=await staff("ADMIN",null), viewer=await staff("INVENTORY_OPERATOR",locA),analyst=await staff("ANALYST",locA),manager=await staff("MANAGER",locA);
 const child=Bun.spawn({cmd:["bun","--no-env-file","run","services/control-center/index.ts"],env:{...Bun.env,PORT:"3023",CATALOG_API_URL:apiBase},stdout:"ignore",stderr:"inherit"});
 const cf=async(path:string,jar:string,body?:URLSearchParams)=>fetch(center+path,{method:body?"POST":"GET",headers:{cookie:jar},body,redirect:"manual"});
 async function centerLogin(u:any){
@@ -47,7 +47,7 @@ function payload(v:number,loc=locA,price=3000){return {locationId:loc,expectedPr
 const publicPath="/v1/orders",path="/v1/internal/orders/phone";
 try{
  for(let i=0;i<60;i++){try{if((await fetch(center+"/ready")).ok)break;}catch{}await Bun.sleep(100);}
- const s=await centerLogin(cashier),a=await centerLogin(admin),v=await centerLogin(viewer),anal=await centerLogin(analyst);
+ const s=await centerLogin(cashier),a=await centerLogin(admin),v=await centerLogin(viewer),anal=await centerLogin(analyst),mgr=await centerLogin(manager);
  ok((await (await cf("/orders",s.jar)).text()).includes("Registrar pedido por teléfono"),"cajero acotado puede acceder desde Pedidos");
  const options=await request("/v1/internal/orders/phone-options?locationId="+locA,s);
  ok(options.status===200&&options.data.locations.length===1&&Number(options.data.locations[0].id)===locA,"solo ubicación asignada");
@@ -278,6 +278,46 @@ try{
  const prior=(await request(cashPath+"?locationId="+locA+"&date="+yesterday,anal)).data.report;
  ok(prior.received_minor==="3000"&&prior.refunded_minor==="0"&&prior.net_minor==="3000","entrada anterior no se descuenta otra vez en día físico declarado");
 
+ const reviewEndpoint="/v1/internal/reports/cash-log/reviews";
+ const view=(await request(qcash,mgr)).data;
+ ok(view.canRecordReview&&view.reviews.length===0,"responsable acotado puede registrar arqueo inicial");
+ const analystView=(await request(qcash,anal)).data;
+ ok(!analystView.canRecordReview,"analista consulta sin registrar arqueo");
+ const reviewBody={locationId:locA,date:today,previousId:null,reportDigest:view.reportDigest,openingMinor:"10000",countedMinor:"7400",otherMinor:"500",note:"DEMO: ingreso adicional declarado y diferencia",confirmed:true};
+ ok((await request(reviewEndpoint,anal,reviewBody)).status===403,"analista no registra constancia por API");
+ ok((await request(reviewEndpoint,mgr,{...reviewBody,locationId:locB})).status===403,"responsable no registra otra ubicación");
+ ok((await request(reviewEndpoint,mgr,reviewBody,crypto.randomUUID(),false)).status===403,"constancia exige CSRF");
+ ok((await request(reviewEndpoint,mgr,{...reviewBody,countedMinor:"-100"})).status===400,"conteo final negativo rechazado");
+ ok((await request(reviewEndpoint,mgr,{...reviewBody,confirmed:false})).status===400,"exige confirmación explícita");
+ ok((await request(reviewEndpoint,mgr,{...reviewBody,note:""})).data.error==="note_required","diferencia requiere nota");
+ ok((await request(reviewEndpoint,mgr,{...reviewBody,reportDigest:"0".repeat(64)})).data.error==="report_changed","digest obsoleto no escribe");
+ // Change a DEMO source after reading; the actual server snapshot must differ.
+ await db`UPDATE payments SET status='CANCELLED' WHERE id=${noEvent}`;
+ ok((await request(reviewEndpoint,mgr,reviewBody)).data.error==="report_changed","cambio de fuente invalida revisión");
+ const refreshed=(await request(qcash,mgr)).data;
+ const fresh={...reviewBody,reportDigest:refreshed.reportDigest};
+ const firstKey=crypto.randomUUID();
+ const firstReviews=await Promise.all([request(reviewEndpoint,mgr,fresh,firstKey),request(reviewEndpoint,mgr,fresh,firstKey)]);
+ ok(firstReviews.map(x=>x.status).sort().join(",")==="200,201","dos envíos conservan una constancia");
+ const firstReview=firstReviews[0].data.review;
+ ok(firstReview.expectedMinor==="7500"&&firstReview.countedMinor==="7400"&&firstReview.differenceMinor==="-100"&&firstReview.reviewRequired,"referencia L75, contado L74, faltante L1");
+ ok(firstReview.report.net_minor==="-3000"&&firstReview.report.refund_other_day_count==="1","snapshot de fecha y outflow guardado");
+ ok((await request(reviewEndpoint,mgr,{...fresh,countedMinor:"7500"},firstKey)).data.error==="idempotency_conflict","misma clave no puede alterar conteo anterior");
+ ok((await request(reviewEndpoint,mgr,fresh)).data.error==="newer_review","otra clave con predecesor obsoleto rechazada");
+ const second={...fresh,previousId:firstReview.id,countedMinor:"7500",note:"DEMO: recuento documentado"};
+ const secondReviews=await Promise.all([request(reviewEndpoint,mgr,second),request(reviewEndpoint,mgr,second)]);
+ ok(secondReviews.map(x=>x.status).sort().join(",")==="201,409","concurrencia: sólo una segunda revisión por predecesor");
+ const history=(await request(qcash,anal)).data.reviews;
+ ok(history.length===2&&history[0].previousId===firstReview.id&&history[0].differenceMinor==="0"&&history[0].reviewRequired&&history[1].differenceMinor==="-100","historial inalterado; diferencia cero con incidencias no certifica cierre");
+ ok(Number((await db`SELECT count(*) AS n FROM audit_events WHERE action='cash_count.review_recorded' AND location_id=${locA}`)[0].n)===2,"una auditoría por constancia");
+ const adminCash=await (await cf("/reports/cash-log?locationId="+locA+"&date="+today,a.jar)).text();
+ const analystCash=await (await cf("/reports/cash-log?locationId="+locA+"&date="+today,anal.jar)).text();
+ ok(adminCash.includes("Guardar constancia de revisión")&&analystCash.includes("Constancias de revisión")&&!analystCash.includes("Guardar constancia de revisión"),"pantalla respeta lectura y escritura por rol");
+ ok((await db`SELECT status FROM payments WHERE id=${records.pid}`)[0].status==="REFUNDED"&&Number((await db`SELECT count(*) AS n FROM return_cash_receipts WHERE return_case_id=${ret.id}`)[0].n)===1,"arqueo no modifica pago ni reembolso");
+ const bView=(await request(cashPath+"?locationId="+locB+"&date="+today,a)).data;
+ const equal=await request(reviewEndpoint,a,{locationId:locB,date:today,previousId:null,reportDigest:bView.reportDigest,openingMinor:"0",countedMinor:"3000",otherMinor:"0",note:"",confirmed:true});
+ ok(equal.status===201&&equal.data.review.expectedMinor==="3000"&&equal.data.review.differenceMinor==="0"&&!equal.data.review.reviewRequired,"coincidencia aritmética limpia en B no presume cierre");
+ ok((await request(qcash,anal)).data.reviews.length===2,"constancia de otra sucursal no se filtra a la ubicación de analista");
  if(Bun.env.NODE_PATH){
   // Secure session cookies deliberately remain enabled; use a dedicated local HTTPS relay.
   const dir=mkdtempSync(join(tmpdir(),"mr-phone-tls-"));

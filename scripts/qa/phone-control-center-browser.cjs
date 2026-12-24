@@ -94,6 +94,22 @@ const origin="https://127.0.0.1:3024";
    await mp.setViewportSize({width,height:844});
    assert.ok(await mp.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"cash log overflow "+width);
   }
-  console.log(kind+": registro telefónico, retiro, efectivo, recibo recargable y consulta de caja; 320/390/1280 sin desbordamiento.");
+  await mp.setViewportSize({width:390,height:844});
+  await mp.getByLabel("Efectivo inicial contado (L)").fill("100.00");
+  await mp.getByLabel("Efectivo final contado (L)").fill("105.00");
+  await mp.getByLabel("Otros movimientos netos declarados (L)").fill("0.00");
+  await mp.getByLabel("Nota de revisión", {exact:false}).fill("DEMO arqueo navegador, reembolso registrado tarde");
+  await mp.getByLabel("Confirmo que los conteos corresponden a la ubicación y fecha seleccionadas.").check();
+  await mp.getByRole("button",{name:"Guardar constancia de revisión"}).click();
+  await mp.getByText("DEMO arqueo navegador, reembolso registrado tarde",{exact:false}).waitFor();
+  assert.match(await mp.locator("main").innerText(),/Diferencia: L 0\.00/);
+  assert.match(await mp.locator("main").innerText(),/Requiere revisión/);
+  await mp.reload();
+  assert.equal(await mp.getByText("DEMO arqueo navegador, reembolso registrado tarde",{exact:false}).count(),1);
+  for(const width of [320,390,1280]){
+   await mp.setViewportSize({width,height:844});
+   assert.ok(await mp.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),"cash count overflow "+width);
+  }
+  console.log(kind+": registro telefónico, retiro, efectivo, recibo recargable, consulta de caja y constancia de arqueo; 320/390/1280 sin desbordamiento.");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

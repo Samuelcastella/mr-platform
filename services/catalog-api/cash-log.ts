@@ -1,4 +1,4 @@
-import { permissionAllowed, readStaffSession } from "./auth";
+import { auditActor, permissionAllowed, readStaffSession, requireStaffPermission, writeAuditEvent } from "./auth";
 type DB=any;
 const json=(b:unknown,status=200)=>Response.json(b,{status,headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
 const day=(date:Date)=>{const p=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"America/Tegucigalpa",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(date).map(x=>[x.type,x.value]));return p.year+"-"+p.month+"-"+p.day};
@@ -17,6 +17,13 @@ export async function handleCashLog(req:Request,url:URL,db:DB){
  if(raw===null)return json({locations,today,date});
  const locationId=Number(raw);
  if(!Number.isSafeInteger(locationId)||!locations.some((l:any)=>Number(l.id)===locationId))return json({error:"forbidden"},403);
+ const report=await cashReport(db,locationId,date);
+ const reviews=await cashReviews(db,locationId,date);
+ return json({locations,today,date,timezone:"America/Tegucigalpa",currency:"HNL",locationId,report,reportDigest:digestReport(report),
+   reviews,canRecordReview:permissionAllowed(actor.grants,"payments.confirm_manual",locationId)});
+}
+
+async function cashReport(db:DB,locationId:number,date:string){
  const [report]=await db`
  WITH bounds AS (
    SELECT (${date}::date::timestamp AT TIME ZONE 'America/Tegucigalpa') AS starts,
@@ -68,11 +75,87 @@ export async function handleCashLog(req:Request,url:URL,db:DB){
    COUNT(*) FILTER(WHERE kind='CASH_REFUND')::text AS refund_count,
    COUNT(*) FILTER(WHERE kind='CASH_REFUND' AND disbursed_on<>${date}::date)::text AS refund_other_day_count,
    COUNT(*)::text AS record_count,
+   md5(COALESCE(string_agg(jsonb_build_array(kind,reference,channel,amount_minor::text,registered_at,disbursed_on)::text, '|' ORDER BY registered_at,kind,reference,amount_minor),'')) AS ledger_fingerprint,
    (SELECT n::text FROM pending) AS pending_count,(SELECT amount::text FROM pending) AS pending_minor,
    (SELECT n::text FROM unresolved) AS unresolved_returns_count,(SELECT n::text FROM missing) AS missing_paid_history_count,
    COALESCE((SELECT jsonb_agg(jsonb_build_object('kind',r.kind,'reference',r.reference,'channel',r.channel,'amountMinor',r.amount_minor::text,
      'registeredAt',r.registered_at,'disbursedOn',r.disbursed_on::text) ORDER BY r.registered_at DESC,r.reference)
      FROM (SELECT * FROM records ORDER BY registered_at DESC,reference LIMIT 50) r),'[]'::jsonb) AS records
  FROM records`;
- return json({locations,today,date,timezone:"America/Tegucigalpa",currency:"HNL",locationId,report});
+ return report;
+}
+
+const hash=(v:unknown)=>new Bun.CryptoHasher("sha256").update(JSON.stringify(v)).digest("hex");
+function reportSummary(r:any){
+ return Object.fromEntries(["received_minor","refunded_minor","net_minor","review_minor","review_count","received_count","refund_count","refund_other_day_count","record_count","ledger_fingerprint","pending_count","pending_minor","unresolved_returns_count","missing_paid_history_count"].map(k=>[k,String(r[k])]));
+}
+const digestReport=(r:any)=>hash(reportSummary(r));
+const amt=(v:unknown,signed=false)=>typeof v==="string"&&(signed?/^-?\d{1,15}$/:/^\d{1,15}$/).test(v)?BigInt(v):null;
+const mapReview=(r:any)=>({id:String(r.id),previousId:r.previous_id==null?null:String(r.previous_id),date:r.review_date_text,recordedAt:r.recorded_at,staffUserId:String(r.staff_user_id),
+ openingMinor:String(r.opening_minor),countedMinor:String(r.counted_minor),otherMinor:String(r.other_minor),expectedMinor:String(r.expected_minor),differenceMinor:String(r.difference_minor),
+ reviewRequired:r.review_required,note:r.note,reportDigest:r.report_digest,report:r.report_summary});
+async function cashReviews(db:DB,locationId:number,date:string){
+ const rows=await db`SELECT *,review_date::text AS review_date_text FROM cash_count_reviews WHERE location_id=${locationId} AND review_date=${date}::date ORDER BY id DESC LIMIT 10`;
+ return rows.map(mapReview);
+}
+export async function ensureCashCountSchema(db:DB){
+ await db`CREATE TABLE IF NOT EXISTS cash_count_reviews(
+   id BIGSERIAL PRIMARY KEY, location_id BIGINT NOT NULL REFERENCES locations(id) ON DELETE RESTRICT,
+   review_date DATE NOT NULL, previous_id BIGINT REFERENCES cash_count_reviews(id) ON DELETE RESTRICT,
+   staff_user_id BIGINT NOT NULL REFERENCES staff_users(id) ON DELETE RESTRICT, recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+   opening_minor BIGINT NOT NULL CHECK(opening_minor>=0),counted_minor BIGINT NOT NULL CHECK(counted_minor>=0),
+   other_minor BIGINT NOT NULL,expected_minor BIGINT NOT NULL,difference_minor BIGINT NOT NULL,
+   review_required BOOLEAN NOT NULL,note TEXT NOT NULL,report_digest TEXT NOT NULL,
+   report_summary JSONB NOT NULL CHECK(jsonb_typeof(report_summary)='object'),
+   idempotency_key TEXT NOT NULL,idempotency_hash TEXT NOT NULL,
+   UNIQUE(staff_user_id,idempotency_key), CHECK(difference_minor=counted_minor-expected_minor)
+ )`;
+ await db`CREATE INDEX IF NOT EXISTS cash_count_reviews_location_day ON cash_count_reviews(location_id,review_date,id DESC)`;
+}
+export async function handleCashCountReview(req:Request,url:URL,db:DB){
+ if(url.pathname!=="/v1/internal/reports/cash-log/reviews")return null;
+ if(req.method!=="POST")return json({error:"method_not_allowed"},405);
+ if(Number(req.headers.get("content-length")||0)>8192)return json({error:"payload_too_large"},413);
+ let b:any;try{b=await req.json()}catch{return json({error:"invalid_json"},400)}
+ const locationId=b?.locationId,date=b?.date;
+ const key=req.headers.get("idempotency-key")||"",digest=b?.reportDigest;
+ const opening=amt(b?.openingMinor),counted=amt(b?.countedMinor),other=amt(b?.otherMinor,true);
+ const previousId=b?.previousId===null?null:typeof b?.previousId==="string"&&/^[1-9]\d{0,17}$/.test(b.previousId)?b.previousId:undefined;
+ const note=typeof b?.note==="string"?b.note.trim():"";
+ if(!Number.isSafeInteger(locationId)||locationId<1||typeof date!=="string"||!validDay(date)||date>day(new Date())||date<"2000-01-01"||
+  !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key)||typeof digest!=="string"||!/^[a-f0-9]{64}$/.test(digest)||
+  opening===null||counted===null||other===null||previousId===undefined||note.length>240||b.confirmed!==true)return json({error:"invalid_review"},400);
+ const auth=await requireStaffPermission(req,db,"reports.read",{locationId,requireCsrf:true});
+ if(!auth.ok)return auth.response;
+ if(!["payments.read","payments.confirm_manual"].every(p=>permissionAllowed(auth.actor.grants,p,locationId)))return json({error:"forbidden"},403);
+ const actor=auth.actor;
+ const fingerprint=hash({locationId,date,previousId,digest,opening:String(opening),counted:String(counted),other:String(other),note});
+ try{
+  const result=await db.begin(async(tx:DB)=>{
+   // Lock location rows only for review writes; immutable evidence never mutates source balances.
+   const [location]=await tx`SELECT id FROM locations WHERE id=${locationId} FOR UPDATE`;
+   if(!location)return {error:"not_found",status:404};
+   const [existing]=await tx`SELECT *,review_date::text AS review_date_text FROM cash_count_reviews WHERE staff_user_id=${actor.userId} AND idempotency_key=${key.toLowerCase()}`;
+   if(existing)return existing.idempotency_hash===fingerprint?{review:mapReview(existing),replayed:true}:{error:"idempotency_conflict",status:409};
+   const [latest]=await tx`SELECT id FROM cash_count_reviews WHERE location_id=${locationId} AND review_date=${date}::date ORDER BY id DESC LIMIT 1`;
+   if((latest?String(latest.id):null)!==previousId)return {error:"newer_review",status:409};
+   const report=await cashReport(tx,locationId,date),summary=reportSummary(report);
+   if(digestReport(report)!==digest)return {error:"report_changed",status:409};
+   const expected=opening+BigInt(summary.net_minor)+other,difference=counted-expected;
+   const requiresReview=difference!==0n||other!==0n||["review_count","refund_other_day_count","missing_paid_history_count","unresolved_returns_count"].some(k=>BigInt(summary[k])!==0n);
+   if((requiresReview||previousId!==null)&&!note)return {error:"note_required",status:400};
+   const lim=9223372036854775807n;
+   if(expected>lim||expected< -lim||difference>lim||difference< -lim)return {error:"amount_out_of_range",status:409};
+   const inserted=await tx`INSERT INTO cash_count_reviews(location_id,review_date,previous_id,staff_user_id,opening_minor,counted_minor,other_minor,expected_minor,difference_minor,review_required,note,report_digest,report_summary,idempotency_key,idempotency_hash)
+      VALUES(${locationId},${date}::date,${previousId}::bigint,${actor.userId},${String(opening)}::bigint,${String(counted)}::bigint,${String(other)}::bigint,${String(expected)}::bigint,${String(difference)}::bigint,${requiresReview},${note},${digest},${JSON.stringify(summary)}::text::jsonb,${key.toLowerCase()},${fingerprint})
+      ON CONFLICT(staff_user_id,idempotency_key) DO NOTHING RETURNING *,review_date::text AS review_date_text`;
+   if(!inserted.length)return {error:"idempotency_conflict",status:409};
+   await writeAuditEvent(tx,{...auditActor(actor),action:"cash_count.review_recorded",resourceType:"CashCountReview",resourceId:String(inserted[0].id),locationId,outcome:"SUCCESS",metadata:{date,reviewRequired:requiresReview}});
+   return {review:mapReview(inserted[0]),replayed:false};
+  });
+  return "error" in result?json(result,result.status):json(result,result.replayed?200:201);
+ }catch(error:any){
+  console.error("cash_count_review_failed",String(error?.code||"unknown"));
+  return json({error:"review_record_failed"},500);
+ }
 }

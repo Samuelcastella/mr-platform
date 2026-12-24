@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 const expected: Record<string,string[]> = {
   General:["/","/workspace","/work-queue","/health-desk","/integration-matrix"],
-  Comercio:["/orders","/customers","/catalog","/credit","/returns"],
+  Comercio:["/orders","/customers","/catalog","/credit","/returns","/reports/cash-log"],
   Operaciones:["/inventory-adjustments","/purchases","/fulfillment","/traceability","/quality-control"],
   Proveedores:["/suppliers","/manufacturers","/product-specifications","/production","/landed-cost","/vendor-review","/sourcing","/supplier-evaluations"],
   Inteligencia:["/product-intelligence","/assortment-decisions","/economic-readiness"],
@@ -17,6 +17,7 @@ test("workspace exposes every documented module as a navigation link",()=>{
     for (const path of paths) expect(nav).toContain('href="'+path+'"');
   }
   expect((nav?.match(/class="ws-link"/g)||[]).length).toBe(Object.values(expected).flat().length);
+  expect(nav).toContain("cashLogLink(session)?");
 });
 test("workspace has responsive navigation and accessible controls",()=>{
   expect(source).toContain('@media(max-width:850px)');
