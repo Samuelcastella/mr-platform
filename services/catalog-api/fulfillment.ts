@@ -1,4 +1,4 @@
-import { transitionOrderInTx } from "./orders";
+import { transitionOrderInTx, expireOrderIfDueInTx } from "./orders";
 import { acceptHeavyQuoteInTx } from "./heavy-quote-acceptance";
 import { auditActor, authorizeInternal, writeAuditEvent, type InternalActor } from "./auth";
 
@@ -534,6 +534,8 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
         return { error: "order_not_fulfillable", status: 409, orderStatus: order.status };
       }
 
+      if(order.status==="PENDING_CONFIRMATION"&&await expireOrderIfDueInTx(tx,orderId))
+        return {error:"reservation_expired",status:409};
       const checkout = await tx`SELECT id FROM checkout_sessions WHERE order_id = ${orderId} LIMIT 1`;
       if (checkout.length) return { error: "fulfillment_must_precede_checkout", status: 409 };
 
@@ -614,12 +616,16 @@ export async function transitionFulfillmentInTx(
 ) {
   if (!STATUSES.has(target)) return { error: "invalid_status", status: 400 };
 
+  // Match checkout, expiry and staff pickup lock order: Order first, then Fulfillment.
+  const orderRows=await tx`SELECT o.id FROM orders o JOIN fulfillments f ON f.order_id=o.id
+    WHERE f.id=${id} FOR UPDATE OF o`;
+  if(!orderRows.length)return {error:"not_found",status:404};
   const rows = await tx`
     SELECT f.id, f.order_id, f.type, f.status, o.status AS order_status
     FROM fulfillments f
     JOIN orders o ON o.id = f.order_id
     WHERE f.id = ${id}
-    FOR UPDATE OF f, o`;
+    FOR UPDATE OF f`;
   if (!rows.length) return { error: "not_found", status: 404 };
 
   const f = rows[0];
@@ -1119,6 +1125,9 @@ export async function handleFulfillment(
     }
 
     const outcome: any = await db.begin(async (tx: DB) => {
+      const lockedOrder=await tx`SELECT o.id FROM orders o JOIN fulfillments f ON f.order_id=o.id
+        WHERE f.id=${fulfillmentId} FOR UPDATE OF o`;
+      if(!lockedOrder.length)return {error:"not_found",status:404};
       const currentRows = await tx`
         SELECT id, status
         FROM fulfillments

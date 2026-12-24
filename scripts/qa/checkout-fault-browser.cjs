@@ -20,7 +20,7 @@ const origin="http://127.0.0.1:37892",baseline=process.env.MR_QA_BASELINE==="1";
  }
  const quote=p=>p.locator("#deliveryQuote");
  const waitQuote=(p,re)=>p.waitForFunction(re=>new RegExp(re).test(document.querySelector("#deliveryQuote")?.textContent||""),re.source);
- const review=p=>p.getByRole("button",{name:"Revisar pedido"}).click();
+ const review=async p=>{await p.getByRole("button",{name:"Revisar pedido"}).click();await p.getByRole("heading",{name:"Confirma tu pedido",exact:true}).waitFor()};
  const confirm=p=>p.getByRole("button",{name:"Crear orden, entrega y checkout"}).click();
  const success=p=>p.getByRole("heading",{name:"Pedido recibido",exact:true}).waitFor();
  try{

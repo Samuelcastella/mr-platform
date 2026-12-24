@@ -1,3 +1,4 @@
+import { expireOrderIfDueInTx } from "./orders";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
 
 type DB = any;
@@ -288,6 +289,8 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
         return { error: "order_not_checkoutable", status: 409, orderStatus: order.status };
       }
 
+      if(order.status==="PENDING_CONFIRMATION"&&await expireOrderIfDueInTx(tx,orderId))
+        return {error:"reservation_expired",status:409};
       const prior = await tx`
         SELECT id, idempotency_key
         FROM checkout_sessions
@@ -311,29 +314,33 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
 
       if(expectedAmountMinor!==undefined&&Number(order.grand_total_minor)!==expectedAmountMinor)
         return {error:"checkout_amount_changed",status:409};
-      const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows});
-
       if (order.status === "PENDING_CONFIRMATION") {
+        if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
         const activeReservations = await tx`
           SELECT COUNT(*)::int AS count
           FROM inventory_reservations
           WHERE order_id = ${orderId}
             AND status = 'ACTIVE'
-            AND (expires_at IS NULL OR expires_at > NOW())`;
+            AND (expires_at IS NULL OR expires_at > clock_timestamp())`;
         if (Number(activeReservations[0]?.count || 0) < 1) {
+          if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
           throw new Error("reservation_not_active");
         }
 
         // Every active reservation must be valid; a single expired line blocks checkout.
         const reservationIntegrity = await tx`
           SELECT COUNT(*)::int AS total,
-                 COUNT(*) FILTER (WHERE expires_at IS NULL OR expires_at > NOW())::int AS valid
+                 COUNT(*) FILTER (WHERE expires_at IS NULL OR expires_at > clock_timestamp())::int AS valid
           FROM inventory_reservations
           WHERE order_id = ${orderId} AND status = 'ACTIVE'`;
         if (Number(reservationIntegrity[0]?.total || 0) !== Number(reservationIntegrity[0]?.valid || 0)) {
+          if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
           throw new Error("reservation_not_active");
         }
 
+      }
+      const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows});
+      if (order.status === "PENDING_CONFIRMATION") {
         await tx`
           UPDATE inventory_reservations
           SET expires_at = NULL, updated_at = NOW()

@@ -251,19 +251,18 @@ await db`
   SET expires_at = NOW() - INTERVAL '1 minute'
   WHERE order_id = ${multiOrder.id} AND variant_id = ${transferVariant} AND status = 'ACTIVE'`;
 const rejectedMulti = await createCheckout("ci-checkout-partial-expiry", multiOrder, "CASH");
-ok(rejectedMulti.response.status === 409 && rejectedMulti.body.error === "reservation_not_active",
+ok(rejectedMulti.response.status === 409 && rejectedMulti.body.error === "reservation_expired",
   "checkout rechaza pedido cuando solo una de dos reservas está vencida");
 const multiState = await db`
   SELECT status FROM orders WHERE id = ${multiOrder.id}`;
-ok(multiState[0]?.status === "PENDING_CONFIRMATION", "checkout rechazado no confirma pedido");
+ok(multiState[0]?.status === "CANCELLED", "checkout vencido cancela el pedido completo");
 const multiPayments = await db`SELECT COUNT(*)::int AS count FROM payments WHERE order_id = ${multiOrder.id}`;
 ok(Number(multiPayments[0]?.count) === 0, "checkout rechazado no crea pagos");
 const multiReservationsAfter = await db`
-  SELECT variant_id, expires_at FROM inventory_reservations
-  WHERE order_id = ${multiOrder.id} AND status = 'ACTIVE'`;
-ok(multiReservationsAfter.length === 2 && multiReservationsAfter.some((r: any) =>
-  Number(r.variant_id) === transferVariant && r.expires_at != null),
-  "checkout rechazado no extiende reservas vencidas");
+  SELECT variant_id, status FROM inventory_reservations
+  WHERE order_id = ${multiOrder.id}`;
+ok(multiReservationsAfter.length === 2 && multiReservationsAfter.every((r: any) => r.status === "EXPIRED"),
+  "vencimiento cancela ambas reservas sin extenderlas");
 
 // Signed simulated gateway events: concurrent replay, late payment exception, no SALE.
 const webhookSecret = Bun.env.SIMULATED_PAYMENT_WEBHOOK_SECRET;

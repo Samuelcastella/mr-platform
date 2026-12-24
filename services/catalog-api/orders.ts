@@ -217,6 +217,38 @@ async function consumeReservations(tx: DB, orderId: number) {
   }
 }
 
+// Caller holds the Order row lock. Only a not-yet-checked-out pending fulfillment is
+// safe to cancel here; do not rewrite financial or advanced delivery states.
+async function cancelPendingFulfillmentWithoutCheckout(tx:DB,orderId:number,actor:string,reason:string){
+ const cancelled=await tx`
+  UPDATE fulfillments f SET status='CANCELLED',updated_at=NOW()
+  WHERE f.order_id=${orderId} AND f.status='PENDING'
+    AND NOT EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=f.order_id)
+    AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.order_id=f.order_id)
+  RETURNING id`;
+ for(const row of cancelled){
+  const id=Number(row.id);
+  await tx`INSERT INTO fulfillment_status_history(fulfillment_id,from_status,to_status,actor,reason)
+    VALUES(${id},'PENDING','CANCELLED',${actor},${reason})`;
+  await tx`INSERT INTO fulfillment_tracking_events(fulfillment_id,event_type,status,description)
+    VALUES(${id},'STATUS_CHANGED','CANCELLED',${reason})`;
+ }
+}
+
+// Call only under the Order row lock, before any checkout or fulfillment write.
+export async function expireOrderIfDueInTx(tx:DB,orderId:number){
+ const due=await tx`SELECT r.id FROM inventory_reservations r JOIN orders o ON o.id=r.order_id
+  WHERE o.id=${orderId} AND o.status='PENDING_CONFIRMATION' AND r.status='ACTIVE'
+    AND r.expires_at IS NOT NULL AND r.expires_at<=clock_timestamp() LIMIT 1`;
+ if(!due.length)return false;
+ await releaseReservations(tx,orderId,"EXPIRED");
+ await cancelPendingFulfillmentWithoutCheckout(tx,orderId,"system","reservation_expired");
+ await tx`UPDATE orders SET status='CANCELLED',cancellation_reason='reservation_expired',updated_at=NOW() WHERE id=${orderId}`;
+ await tx`INSERT INTO order_status_history(order_id,from_status,to_status,actor,reason)
+   VALUES(${orderId},'PENDING_CONFIRMATION','CANCELLED','system','reservation_expired')`;
+ return true;
+}
+
 export async function transitionOrderInTx(tx: DB, orderId: number, target: string, actor: string, reason?: string | null) {
   if (!ORDER_STATUSES.has(target)) return { error: "invalid_status", status: 400 };
 
@@ -243,19 +275,8 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
   }
 
   if (target === "CONFIRMED") {
-    const due = await tx`
-      SELECT id FROM inventory_reservations
-      WHERE order_id = ${orderId} AND status = 'ACTIVE'
-        AND expires_at IS NOT NULL AND expires_at <= clock_timestamp()
-      LIMIT 1`;
-    if (due.length) {
-      // Under the existing order lock, expiry wins even before the sweeper runs.
-      await releaseReservations(tx, orderId, "EXPIRED");
-      await tx`UPDATE orders SET status='CANCELLED', cancellation_reason='reservation_expired', updated_at=NOW() WHERE id=${orderId}`;
-      await tx`INSERT INTO order_status_history(order_id,from_status,to_status,actor,reason)
-        VALUES(${orderId},${current},'CANCELLED','system','reservation_expired')`;
-      return { error: "reservation_expired", status: 409, current: "CANCELLED" };
-    }
+    if(await expireOrderIfDueInTx(tx,orderId))
+      return { error:"reservation_expired",status:409,current:"CANCELLED" };
     await tx`
       UPDATE inventory_reservations
       SET expires_at = NULL, updated_at = NOW()
@@ -264,6 +285,9 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
 
   if (target === "CANCELLED") {
     await releaseReservations(tx, orderId, "RELEASED");
+    if(current==="PENDING_CONFIRMATION"&&actor!=="fulfillment")
+      await cancelPendingFulfillmentWithoutCheckout(tx,orderId,actor,reason||"order_cancelled");
+
   }
 
   if (current === "READY" && (target === "SHIPPED" || target === "COMPLETED")) {
@@ -304,7 +328,7 @@ export async function expirePendingReservations(db: DB) {
           WHERE r.order_id = o.id
             AND r.status = 'ACTIVE'
             AND r.expires_at IS NOT NULL
-            AND r.expires_at <= NOW()
+            AND r.expires_at <= clock_timestamp()
         )
       ORDER BY o.id
       FOR UPDATE OF o SKIP LOCKED`;
@@ -312,15 +336,7 @@ export async function expirePendingReservations(db: DB) {
     let count = 0;
     for (const row of expired) {
       const orderId = Number(row.order_id);
-      await releaseReservations(tx, orderId, "EXPIRED");
-      await tx`
-        UPDATE orders
-        SET status = 'CANCELLED', cancellation_reason = 'reservation_expired', updated_at = NOW()
-        WHERE id = ${orderId} AND status = 'PENDING_CONFIRMATION'`;
-      await tx`
-        INSERT INTO order_status_history(order_id, from_status, to_status, actor, reason)
-        VALUES(${orderId}, 'PENDING_CONFIRMATION', 'CANCELLED', 'system', 'reservation_expired')`;
-      count++;
+      if(await expireOrderIfDueInTx(tx,orderId))count++;
     }
     return count;
   });
