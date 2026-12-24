@@ -11,7 +11,7 @@ export const workspaceScript = String.raw`
    let count=0;
    for(const link of links){link.hidden=!link.textContent.toLocaleLowerCase().includes(q);if(!link.hidden)count++}
    for(const group of groups)group.hidden=![...group.querySelectorAll(".ws-link")].some(link=>!link.hidden);
-   if(status)status.textContent=q?(count?count+" módulos encontrados":"No se encontraron módulos"):"";
+   if(status)status.textContent=q?(count?(count===1?"1 m\u00F3dulo encontrado":count+" m\u00F3dulos encontrados"):"No se encontraron m\u00F3dulos"):"";
    if(q&&innerWidth<=850)expanded(true);
  });
  for(const link of links)if(link.getAttribute("href")===location.pathname)link.setAttribute("aria-current","page");

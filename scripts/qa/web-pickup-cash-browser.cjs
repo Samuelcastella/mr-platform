@@ -15,6 +15,7 @@ const origin="https://127.0.0.1:37894";
   await page.waitForURL(origin+"/");
   await page.locator(".ws-search").fill("Cobros de retiro web");
   await page.locator("#ws-side.ws-open").waitFor();
+  assert.equal(await page.locator("#ws-search-status").textContent(),"1 módulo encontrado");
   assert.equal(await page.locator(".ws-menu").getAttribute("aria-expanded"),"true");
   await page.keyboard.press("Escape");
   await page.locator("#ws-side.ws-open").waitFor({state:"detached"});

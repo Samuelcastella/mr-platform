@@ -521,6 +521,7 @@ function pickupProgress(o,verified){
  const step=PICKUP_STEPS.indexOf(o.fulfillmentStatus);
  const cancelled=o.status==='CANCELLED'||o.fulfillmentStatus==='CANCELLED';
  if(cancelled)return '<p>Este pedido está cancelado. No vayas a retirarlo.</p>';
+ if(['REQUESTED','REVIEWING'].includes(o.cancellationReviewStatus))return '<p>Revisión de cancelación activa. No vayas a retirar la prenda hasta conocer el resultado.</p>';
  const compatible=['CONFIRMED','PROCESSING','READY','COMPLETED'][step]===o.status;
  const safe=verified&&step>=0&&compatible;
  const info=!safe?'Consulta el estado actual antes de ir a la tienda.':[
@@ -676,7 +677,7 @@ function ordersView(){
  const v=orderVerification.get(String(o.id));
  const exact=!!v?.order&&!!v?.delivery&&v.consistent;
  const note=orderRefreshBusy?'Consultando el estado actual…':!v?'Estado guardado. Actualiza para comprobarlo.':v.order&&v.delivery&&v.payment&&v.consistent?'Verificado: '+new Date(v.at).toLocaleString('es-HN'):'No pudimos verificar toda la información. Los datos guardados pueden estar desactualizados.';
- return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<div class="product-actions"><a class="small" href="#/returns/'+encodeURIComponent(o.id)+'">Devoluciones y cambios</a><a href="#/connect">Pedir ayuda con el pedido</a></div></article>';
+ return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<div class="product-actions">'+((["CONFIRMED","PROCESSING","READY"].includes(o.status)||o.cancellationReviewStatus)?'<a class="small" href="#/cancel/'+encodeURIComponent(o.id)+'">'+(o.cancellationReviewStatus?'Consultar cancelación':'Solicitar cancelación')+'</a>':"")+'<a class="small" href="#/returns/'+encodeURIComponent(o.id)+'">Devoluciones y cambios</a><a href="#/connect">Pedir ayuda con el pedido</a></div></article>';
  }).join('')+'</section>';
 }
 async function readTrackingResource(path,id,token,key){
@@ -705,7 +706,7 @@ async function refreshOrders(verbose=false){
    const orderOK=!!o&&Object.hasOwn(ORDER_LABELS,o.status);
    const consistent=orderOK&&deliveryOK&&ff.orderStatus===o.status;
    const patch={};
-   if(orderOK)Object.assign(patch,{status:o.status,orderNumber:o.orderNumber,createdAt:o.createdAt});
+   if(orderOK)Object.assign(patch,{status:o.status,orderNumber:o.orderNumber,createdAt:o.createdAt,cancellationReviewStatus:o.cancellationReviewStatus||null});
    if(paymentOK)Object.assign(patch,{grandTotalMinor:co.amountMinor,currency:co.currency,paymentMethod:co.paymentMethod,paymentStatus:co.payment.status});
    if(deliveryOK)Object.assign(patch,{fulfillmentStatus:ff.status,fulfillmentType:ff.type,department:ff.destination?.department||null});
    const verification={order:orderOK,payment:paymentOK,delivery:deliveryOK,consistent,at:Date.now()};
@@ -722,6 +723,76 @@ async function refreshOrders(verbose=false){
   orderRefreshBusy=false;
   if(location.hash==='#/orders')render();
  }
+}
+const CANCEL_REASONS={CHANGED_MIND:'Cambié de decisión',CANNOT_PICK_UP:'No puedo retirar',DELIVERY_CHANGE:'Necesito cambiar la entrega',ORDER_ERROR:'Hay un error en mi pedido',OTHER:'Otro motivo'};
+const CANCEL_ERRORS={review_not_available:'Este pedido ya no admite una solicitud previa a la entrega. Consulta su estado o pide ayuda.',review_already_open:'Ya hay una solicitud activa. Consulta su estado.',idempotency_conflict:'Hay otro intento con esta referencia. Consulta su estado.',review_not_withdrawable:'La solicitud ya no puede retirarse desde aquí.',confirmation_required:'Confirma la acción y revisa el motivo.',not_found:'No pudimos verificar esta compra.'};
+let cancelReviewPage={id:null,loading:false,data:null,notice:'',error:''},cancelBusy=false,cancelReadSequence=0;
+const cancelKey=id=>'mrCancelReviewAttemptV1:'+id;
+const cancelPending=id=>{try{return JSON.parse(sessionStorage.getItem(cancelKey(id))||'null')}catch{return null}};
+const cancelActive=id=>location.hash==='#/cancel/'+id;
+function cancelView(id){
+ const ref=returnRef(id),page=cancelReviewPage.id===String(id)?cancelReviewPage:{loading:true},d=page.data,pending=cancelPending(id);
+ let out='<section><div class="head tracking-head"><div><div class="eyebrow">Posventa</div><h2>Solicitud de cancelación</h2><p>Pedido '+escapeHTML(ref?.orderNumber||"")+'</p></div><button class="small" onclick="go(\'orders\')">Volver a mis pedidos</button></div>';
+ if(!ref)return out+'<p>Esta compra no está guardada en este navegador.</p></section>';
+ if(page.notice)out+='<p class="panel" role="status">'+escapeHTML(page.notice)+'</p>';
+ if(page.error)out+='<p class="panel" role="alert">'+escapeHTML(page.error)+'</p>';
+ if(page.loading)return out+'<p role="status">Consultando el pedido…</p></section>';
+ if(!d)return out+'<div class="panel"><p>No pudimos consultar la solicitud. No se confirma una cancelación.</p><button onclick="loadCancelReview('+Number(id)+')">Actualizar</button></div></section>';
+ out+='<div class="panel"><p>La solicitud pausa preparación y entrega si aún no se han realizado. No cancela automáticamente el pedido, ni cambia el pago ni registra un reembolso. El equipo debe revisar el caso.</p>';
+ const active=d.review&&["REQUESTED","REVIEWING"].includes(d.review.status);
+ if(d.review){
+   const label={REQUESTED:'Solicitud recibida',REVIEWING:'En revisión',WITHDRAWN:'Solicitud retirada'}[d.review.status]||'Por comprobar';
+   out+='<h3>'+escapeHTML(label)+'</h3><p>Motivo: '+escapeHTML(CANCEL_REASONS[d.review.reasonCode]||'Otro motivo')+'</p><p>Referencia: '+escapeHTML(d.review.id)+'</p>';
+   if(active)out+='<p>Preparación y entrega en pausa. Aún no hay cancelación ni reembolso confirmado.</p>';
+   else if(d.review.status==='WITHDRAWN')out+='<p>Retiraste la solicitud. La tienda puede continuar con tu pedido.</p>';
+ }
+ if(pending){
+   out+='<p>El último intento necesita confirmación. Reanuda la misma solicitud.</p><button class="primary" onclick="resumeCancelReview('+Number(id)+')"'+(cancelBusy?' disabled':'')+'>Comprobar el mismo intento</button>';
+ }else if(d.canRequest){
+   out+='<form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',false)"><div class="field"><label for="cancelReason">Motivo</label><select id="cancelReason" required><option value="">Selecciona</option>'+Object.entries(CANCEL_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><label><input type="checkbox" id="cancelConfirmed" required> Solicito que el equipo revise la cancelación completa de mi pedido.</label><button class="primary" type="submit">Enviar solicitud de cancelación</button></form>';
+ }else if(d.canWithdraw&&active){
+   out+='<form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',true)"><label><input type="checkbox" id="cancelConfirmed" required> Quiero retirar mi solicitud y entiendo que la tienda podrá continuar este pedido.</label><button class="small" type="submit">Retirar mi solicitud</button></form>';
+ }else if(!active)out+='<p>El pedido no admite una nueva solicitud previa a la entrega en este momento.</p><a href="#/connect">Pedir ayuda</a>';
+ return out+'<p><button class="small" onclick="loadCancelReview('+Number(id)+')">Actualizar estado</button></p></div></section>';
+}
+async function loadCancelReview(id,notice='',error=''){
+ const ref=returnRef(id),seq=++cancelReadSequence;
+ cancelReviewPage={id:String(id),loading:true,data:null,notice,error};if(cancelActive(id))render();
+ if(!ref){cancelReviewPage.loading=false;if(cancelActive(id))render();return}
+ try{
+   const res=await fetch('/api/v1/orders/'+encodeURIComponent(id)+'/cancellation-review?token='+encodeURIComponent(ref.token),{cache:'no-store'});
+   const d=res.ok?await res.json():null;
+   if(seq!==cancelReadSequence)return;
+   const exact=d&&Object.hasOwn(d,'review')&&typeof d.canRequest==='boolean';
+   if(exact){const attempt=cancelPending(id);
+     if(attempt&&d.review&&((attempt.action==='request'&&['REQUESTED','REVIEWING'].includes(d.review.status)&&d.review.reasonCode===attempt.reasonCode)||(attempt.action==='withdraw'&&d.review.id===attempt.reviewId&&d.review.status==='WITHDRAWN')))sessionStorage.removeItem(cancelKey(id));
+     saveOrderRefs(orderRefs().map(o=>String(o.id)===String(id)&&o.token===ref.token?{...o,cancellationReviewStatus:d.review?.status||null}:o));
+   }
+   cancelReviewPage={id:String(id),loading:false,data:exact?d:null,notice,error};
+ }catch{if(seq!==cancelReadSequence)return;cancelReviewPage.loading=false;cancelReviewPage.error='Se interrumpió la consulta.'}
+ if(cancelActive(id))render();
+}
+async function submitCancelReview(event,id,withdraw){
+ event.preventDefault();if(cancelBusy||cancelPending(id)||!event.currentTarget.reportValidity()||!document.getElementById('cancelConfirmed')?.checked)return;
+ const d=cancelReviewPage.data;if(!d)return;
+ let attempt;
+ if(withdraw){if(!d.canWithdraw||!d.review)return;attempt={action:'withdraw',reviewId:d.review.id,key:crypto.randomUUID()}}
+ else{const reasonCode=document.getElementById('cancelReason')?.value;if(!d.canRequest||!Object.hasOwn(CANCEL_REASONS,reasonCode))return;attempt={action:'request',reasonCode,key:crypto.randomUUID()}}
+ sessionStorage.setItem(cancelKey(id),JSON.stringify(attempt));await resumeCancelReview(id);
+}
+async function resumeCancelReview(id){
+ const attempt=cancelPending(id),ref=returnRef(id);if(cancelBusy||!attempt||!ref)return;
+ cancelBusy=true;if(cancelActive(id))render();let notice='',error='';
+ try{
+   const withdrawing=attempt.action==='withdraw';
+   const res=await fetch('/api/v1/orders/'+encodeURIComponent(id)+'/cancellation-review'+(withdrawing?'/withdraw':''),{method:'POST',headers:{'content-type':'application/json','idempotency-key':attempt.key},body:JSON.stringify({orderToken:ref.token,confirmed:true,...(withdrawing?{reviewId:attempt.reviewId}:{reasonCode:attempt.reasonCode})})});
+   const d=await res.json();
+   if(res.ok&&d.review){sessionStorage.removeItem(cancelKey(id));notice=withdrawing?'Retiro de solicitud registrado. Consulta el estado actual.':'Solicitud registrada. Espera la revisión; no es una cancelación ni un reembolso.'}
+   else if(Object.hasOwn(CANCEL_ERRORS,d.error)){error=CANCEL_ERRORS[d.error];sessionStorage.removeItem(cancelKey(id))}
+   else error='No pudimos confirmar el resultado. Comprueba el mismo intento.';
+ }catch{error='Se interrumpió la conexión. Comprueba el mismo intento.'}
+ finally{cancelBusy=false}
+ if(cancelActive(id))await loadCancelReview(id,notice,error);
 }
 const RETURN_LABELS={REQUESTED:'En revisión',APPROVED:'Aprobada',REJECTED:'No aprobada',RECEIVED:'Prenda recibida',INSPECTED:'Prenda inspeccionada',COMPLETED:'Gestión física finalizada',CANCELLED:'Cancelada'};
 const RETURN_RESOLUTION={REFUND:'Reembolso solicitado',EXCHANGE:'Cambio solicitado',STORE_CREDIT:'Crédito solicitado',NONE:'Sin resolución económica'};
@@ -775,7 +846,8 @@ function returnView(id){
    return '<option value="'+i.id+'" data-max="'+i.remaining+'">'+escapeHTML(i.productName)+(variant?' · '+escapeHTML(variant):'')+' · '+escapeHTML(i.sku)+' ('+i.remaining+' disponibles)</option>';
   }).join('');
   out+='<form class="panel return-form" onsubmit="submitReturn(event,'+Number(id)+')"><h3>Solicitar revisión de una prenda</h3><p>El equipo revisará la solicitud. No es una devolución aprobada, un reembolso realizado ni un cambio confirmado. El cambio depende de verificar disponibilidad.</p><div class="form-grid"><div class="field full"><label for="returnItem">Prenda de esta compra</label><select id="returnItem" required onchange="updateReturnQuantity()">'+options+'</select></div><div class="field"><label for="returnQty">Cantidad</label><input id="returnQty" required type="number" inputmode="numeric" min="1" max="'+remaining[0].remaining+'" value="1"></div><div class="field"><label for="returnResolution">Qué prefieres</label><select id="returnResolution" required><option value="">Selecciona</option><option value="EXCHANGE">Cambio (disponibilidad por confirmar)</option><option value="REFUND">Reembolso</option></select></div><div class="field full"><label for="returnReason">Motivo</label><select id="returnReason" required><option value="">Selecciona</option>'+Object.entries(RETURN_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><div class="field full"><label for="returnNote">Describe el problema (opcional)</label><textarea id="returnNote" maxlength="1000" rows="3" placeholder="No incluyas contraseñas ni datos bancarios"></textarea></div></div><button class="primary" type="submit">Enviar solicitud de revisión</button></form>';
- }else if(!pending)out+='<div class="panel"><p>'+(!eligible?'Puedes solicitar una devolución cuando la compra esté registrada como entregada.':data.hasMore?'Hay más solicitudes de las que se muestran aquí. Pide ayuda para revisar las restantes.':'No quedan piezas disponibles para solicitar otra devolución.')+'</p><a href="#/connect">Pedir ayuda</a></div>';
+ }else if(!pending)out+='<div class="panel"><p>'+(!eligible?'Puedes solicitar una devolución cuando la compra esté registrada como entregada. Si aún no recibiste el pedido, consulta la solicitud de cancelación.':data.hasMore?'Hay más solicitudes de las que se muestran aquí. Pide ayuda para revisar las restantes.':'No quedan piezas disponibles para solicitar otra devolución.')+'</p><a href="#/connect">Pedir ayuda</a></div>';
+ if(!eligible&&["CONFIRMED","PROCESSING","READY"].includes(data.order.status))out+='<p><a href="#/cancel/'+encodeURIComponent(id)+'">Solicitar revisión de cancelación</a></p>';
  out+='<div class="head tracking-head"><h3>Historial de solicitudes</h3><button class="small" onclick="loadReturnPage('+Number(id)+')">Actualizar historial</button></div>';
  return out+(data.returns.length?data.returns.map(returnCaseCard).join(''):'<p>Esta compra todavía no tiene solicitudes.</p>')+'</section>';
 }
@@ -874,7 +946,7 @@ function requestsView(){let list=requestsStore();if(!list.length)return '<sectio
 async function refreshRequests(){let list=requestsStore();if(!list.length)return;announce('Actualizando solicitudes');await Promise.all(list.map(async x=>{try{let r=await fetch('/api/v1/inquiries/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token));if(!r.ok)return;let j=await r.json();if(j.inquiry){x.status=j.inquiry.status;x.updatedAt=j.inquiry.updatedAt||x.updatedAt}}catch{}}));saveRequests(list);render();announce('Solicitudes actualizadas')}
 function marketView(){return '<section><div class="head"><div><div class="eyebrow">Más productos</div><h2>Explora la selección</h2><p>Productos publicados y disponibles en MR עדולם.</p></div></div>'+cards(products)+'</section>'}
 function simple(title,text){return '<div class="panel"><h2>'+title+'</h2><p>'+text+'</p></div>'}
-function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncNav(p);if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='orders'){orderVerification=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
+function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^cancel\/\d+$/.test(p)?cancelView(p.split('/')[1]):/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncNav(p);if(changed&&/^cancel\/\d+$/.test(p)){const id=p.split('/')[1];cancelReviewPage={id:null,loading:true};setTimeout(()=>{if(cancelActive(id))loadCancelReview(id)},0)}if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='orders'){orderVerification=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}

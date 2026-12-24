@@ -6,7 +6,7 @@ import {workspaceScript} from "./workspace-script";
 const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 const expected: Record<string,string[]> = {
   General:["/","/workspace","/work-queue","/health-desk","/integration-matrix"],
-  Comercio:["/orders","/payments/web-pickup","/customers","/catalog","/credit","/returns","/reports/cash-log"],
+  Comercio:["/orders","/cancellation-reviews","/payments/web-pickup","/customers","/catalog","/credit","/returns","/reports/cash-log"],
   Operaciones:["/inventory-adjustments","/purchases","/fulfillment","/traceability","/quality-control"],
   Proveedores:["/suppliers","/manufacturers","/product-specifications","/production","/landed-cost","/vendor-review","/sourcing","/supplier-evaluations"],
   Inteligencia:["/product-intelligence","/assortment-decisions","/economic-readiness"],
@@ -20,6 +20,7 @@ test("workspace exposes every documented module as a navigation link",()=>{
   expect((nav?.match(/class="ws-link"/g)||[]).length).toBe(Object.values(expected).flat().length);
   expect(nav).toContain("cashLogLink(session)?");
   expect(nav).toContain("webCashLink(session)?");
+  expect(nav).toContain("cancelReviewLink(session)?");
 });
 test("workspace has responsive navigation and accessible controls",()=>{
   expect(source).toContain('@media(max-width:850px)');
@@ -43,8 +44,8 @@ test("keyboard users can skip navigation",()=>{
 test("module search announces results and opens navigation on mobile",()=>{
   expect(source).toContain('id="ws-search-status" role="status" aria-live="polite"');
   expect(source).toContain('aria-controls="ws-nav"');
-  expect(workspaceScript).toContain("No se encontraron módulos");
-  expect(workspaceScript).toContain('count+" módulos encontrados"');
+  expect(workspaceScript).toContain(String.raw`No se encontraron m\u00F3dulos`);
+  expect(workspaceScript).toContain(String.raw`count+" m\u00F3dulos encontrados"`);
   expect(workspaceScript).toContain("if(q&&innerWidth<=850)");
   expect(workspaceScript).toContain('search?.addEventListener("input"');
 });

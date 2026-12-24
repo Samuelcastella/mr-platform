@@ -22,6 +22,7 @@ async function snapshots(db:DB,id:number|null,locationId:number|null=null){
    c.id AS checkout_id,c.status AS checkout_status,c.payment_method,c.amount_minor AS checkout_amount,c.currency AS checkout_currency,
    p.id AS payment_id,p.status AS payment_status,p.method,p.provider,p.amount_minor,p.currency AS payment_currency,
    p.external_reference,p.evidence->>'mode' AS evidence_mode,
+   EXISTS(SELECT 1 FROM cancellation_reviews cr WHERE cr.order_id=o.id AND cr.status IN ('REQUESTED','REVIEWING')) AS cancellation_review_active,
    w.id AS receipt_id,w.location_id AS receipt_location_id,w.amount_minor AS receipt_amount,w.receipt_reference,w.recorded_at,w.staff_user_id,
    EXISTS(SELECT 1 FROM order_items i WHERE i.order_id=o.id) AND NOT EXISTS(
      SELECT 1 FROM order_items i WHERE i.order_id=o.id AND NOT EXISTS(
@@ -47,12 +48,12 @@ function eligible(r:any){
   Number.isSafeInteger(Number(r.amount_minor))&&Number(r.amount_minor)>0&&r.checkout_status==="COMPLETED";
 }
 const receiptIntact=(r:any)=>r&&r.receipt_id&&String(r.receipt_location_id)===String(r.location_id)&&r.evidence_mode===mode&&r.external_reference===r.receipt_reference&&String(r.receipt_amount)===String(r.amount_minor)&&["PAID","PARTIALLY_REFUNDED","REFUNDED"].includes(r.payment_status);
-const canRecord=(r:any)=>eligible(r)&&r.intact&&r.order_status==="READY"&&r.fulfillment_status==="READY"&&r.payment_status==="PENDING"&&!r.receipt_id;
+const canRecord=(r:any)=>eligible(r)&&r.intact&&!r.cancellation_review_active&&r.order_status==="READY"&&r.fulfillment_status==="READY"&&r.payment_status==="PENDING"&&!r.receipt_id;
 function detail(r:any,can:boolean){
  const receipt=r.receipt_id?{id:String(r.receipt_id),amountMinor:Number(r.receipt_amount),currency:"HNL",reference:r.receipt_reference,recordedAt:r.recorded_at}:null;
  return {id:Number(r.id),orderNumber:r.order_number,locationId:Number(r.location_id),orderStatus:r.order_status,
   pickupStatus:r.fulfillment_status,paymentStatus:r.payment_status,expectedAmountMinor:Number(r.grand_total_minor),currency:r.currency,
-  canRecord:can&&canRecord(r),receipt,needsReview:!eligible(r)||(receipt?!receiptIntact(r):!canRecord(r))};
+  canRecord:can&&canRecord(r),cancellationReviewActive:r.cancellation_review_active===true,receipt,needsReview:!eligible(r)||(receipt?!receiptIntact(r):!canRecord(r))};
 }
 export async function handleWebPickupCash(req:Request,url:URL,db:DB){
  const base="/v1/internal/web-pickup-cash";

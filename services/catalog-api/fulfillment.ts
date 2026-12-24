@@ -994,6 +994,7 @@ export async function handleFulfillment(
       SELECT f.id, f.order_id, o.order_number, o.location_id, f.type, f.status, f.provider,
              f.department, f.municipality, f.quoted_shipping_minor, f.currency,
              f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at,
+             EXISTS(SELECT 1 FROM cancellation_reviews r WHERE r.order_id=o.id AND r.status IN ('REQUESTED','REVIEWING')) AS cancellation_review_active,
              EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.status='PAID'
                AND p.method IN ('CASH','BANK_TRANSFER') AND p.amount_minor=o.grand_total_minor AND p.currency=o.currency) AS pickup_payment_confirmed,
              EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,

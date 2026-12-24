@@ -1,3 +1,4 @@
+import { hasActiveCancellationReview } from "./cancellation-review";
 import { auditActor, authorizeInternal, writeAuditEvent, readStaffSession, requireStaffPermission, permissionAllowed, type StaffActor } from "./auth";
 
 type DB = any;
@@ -99,6 +100,7 @@ function mapOrder(row: any, items: any[] = [], reservations: any[] = []) {
       phone: row.customer_phone || null
     },
     cancellationReason: row.cancellation_reason || null,
+    cancellationReviewStatus:row.cancellation_review_status||null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     items: items.map((item: any) => ({
@@ -129,7 +131,8 @@ async function loadOrder(db: DB, id: number) {
   const rows = await db`
     SELECT id, order_number, public_token, channel, status, currency,
            subtotal_minor, discount_total_minor, tax_total_minor, shipping_total_minor, grand_total_minor,
-           location_id, customer_name, customer_phone, cancellation_reason, created_at, updated_at
+           location_id, customer_name, customer_phone, cancellation_reason, created_at, updated_at,
+           (SELECT status FROM cancellation_reviews r WHERE r.order_id=orders.id ORDER BY id DESC LIMIT 1) AS cancellation_review_status
     FROM orders
     WHERE id = ${id}
     LIMIT 1`;
@@ -273,6 +276,10 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
     if (target === "CANCELLED" && managed.status !== "CANCELLED") return {error:"managed_phone_pickup",status:409};
     if (!["PROCESSING","READY","COMPLETED","CANCELLED"].includes(target)) return {error:"managed_phone_pickup",status:409};
   }
+
+  // Both customer review creation and physical handoff lock Order first.
+  if(["PROCESSING","READY","SHIPPED","COMPLETED","DELIVERED"].includes(target)&&await hasActiveCancellationReview(tx,orderId))
+    return {error:"cancellation_review_active",status:409};
 
   // Fulfillment owns preparation and handoff once it exists. Direct order
   // status changes must not bypass its authorization or payment checks.
@@ -860,6 +867,7 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
       SELECT id, order_number, channel, status, currency, grand_total_minor, location_id,
              customer_name, customer_phone, created_at, updated_at,
              EXISTS(SELECT 1 FROM fulfillments f WHERE f.order_id=orders.id) AS has_fulfillment,
+             EXISTS(SELECT 1 FROM cancellation_reviews r WHERE r.order_id=orders.id AND r.status IN ('REQUESTED','REVIEWING')) AS cancellation_review_active,
              EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,
              (EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=orders.id)
                OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=orders.id)) AS cancellation_requires_review
