@@ -167,6 +167,44 @@ const configured = await api("/v1/fulfillment/options?department=" + encodeURICo
 ok(configured.response.status === 200, "cliente consulta opciones por departamento");
 ok(configured.body.options?.[0]?.shippingMinor === 6000 && configured.body.options?.[0]?.etaMinDays === 1, "API devuelve tarifa y ETA server-side");
 
+// Empty form values must not silently become zero-cost/same-day shipping.
+const zoneUrl = "/v1/internal/delivery-zones/" + encodeURIComponent("Cortés");
+const updateZone = (extra: any) => api(zoneUrl, {
+  method: "PUT", headers: { "content-type": "application/json", "x-internal-key": internalKey },
+  body: JSON.stringify({ serviceType: "LOCAL_DELIVERY", shippingMinor: 6000, currency: "HNL", etaMinDays: 1, etaMaxDays: 2, provider: "DEMO", ...extra })
+});
+for (const invalid of [
+  { field: "shippingMinor", value: "", error: "invalid_shipping" },
+  { field: "shippingMinor", value: false, error: "invalid_shipping" },
+  { field: "etaMinDays", value: "", error: "invalid_eta" },
+  { field: "etaMaxDays", value: false, error: "invalid_eta" },
+  { field: "etaMaxDays", value: 2147483648, error: "invalid_eta" },
+  { field: "currency", value: "USD", error: "invalid_currency" },
+  { field: "currency", value: "HNLNOTVALID", error: "invalid_currency" },
+  { field: "active", value: "false", error: "invalid_active" }
+]) {
+  const result = await updateZone({ [invalid.field]: invalid.value });
+  ok(result.response.status === 400 && result.body.error === invalid.error,
+    "zona rechaza valor inválido " + invalid.field + "=" + JSON.stringify(invalid.value));
+  const retained = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+  ok(retained.body.options?.[0]?.shippingMinor === 6000 && retained.body.options?.[0]?.etaMinDays === 1
+    && retained.body.options?.[0]?.etaMaxDays === 2 && retained.body.options?.[0]?.currency === "HNL",
+    "zona conserva configuración tras valor inválido " + invalid.field);
+}
+const afterInvalid = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+ok(afterInvalid.body.options?.[0]?.shippingMinor === 6000 && afterInvalid.body.options?.[0]?.etaMinDays === 1
+  && afterInvalid.body.options?.[0]?.currency === "HNL", "configuración válida se conserva tras entradas inválidas");
+const incompleteZone = await updateZone({ shippingMinor: null, etaMinDays: null, etaMaxDays: null });
+ok(incompleteZone.response.status === 200, "operador puede dejar tarifa desconocida");
+const incomplete = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+ok(incomplete.body.options?.[0]?.quoteRequired === true && incomplete.body.options?.[0]?.shippingMinor === null,
+  "tarifa desconocida sigue requiriendo cotización");
+const explicitFree = await updateZone({ shippingMinor: 0, etaMinDays: 0, etaMaxDays: 0 });
+ok(explicitFree.response.status === 200, "cero explícito autorizado sigue permitido");
+const free = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+ok(free.body.options?.[0]?.quoteRequired === false && free.body.options?.[0]?.shippingMinor === 0, "envío gratuito explícito no se confunde con tarifa desconocida");
+await updateZone({});
+
 const deliveryOrderResp = await createOrder("ci-fulfillment-order-delivery", deliveryVariant);
 const deliveryOrder = deliveryOrderResp.body.order;
 
@@ -266,6 +304,19 @@ const retry = await transitionFulfillment(deliveryFulfillment.id, "OUT_FOR_DELIV
 });
 ok(retry.response.status === 200, "FAILED puede reintentarse");
 
+// Simulate a historical state mismatch (old deployment/interruption) in this DEMO DB.
+// A rejected transition must not persist an attempt or use a sequence number.
+await db`UPDATE orders SET status='READY' WHERE id=${deliveryOrder.id}`;
+const rejectedAttempt = await api("/v1/internal/fulfillments/" + deliveryFulfillment.id + "/attempts", {
+  method: "POST", headers: { "content-type": "application/json", "x-internal-key": internalKey },
+  body: JSON.stringify({ status: "SUCCESS", reason: "DEMO transición rechazada" })
+});
+ok(rejectedAttempt.response.status === 409 && rejectedAttempt.body.error === "order_state_mismatch",
+  "intento incompatible se rechaza");
+const rejectedRows = await db`SELECT count(*)::int AS n FROM delivery_attempts WHERE fulfillment_id=${deliveryFulfillment.id}`;
+ok(rejectedRows[0].n === 1, "intento rechazado no deja entrega fantasma");
+await db`UPDATE orders SET status='SHIPPED' WHERE id=${deliveryOrder.id}`;
+
 const delivered = await api("/v1/internal/fulfillments/" + deliveryFulfillment.id + "/attempts", {
   method: "POST",
   headers: { "content-type": "application/json", "x-internal-key": internalKey },
@@ -277,6 +328,7 @@ const delivered = await api("/v1/internal/fulfillments/" + deliveryFulfillment.i
   })
 });
 ok(delivered.response.status === 201 && delivered.body.fulfillment?.status === "DELIVERED", "intento exitoso finaliza fulfillment");
+ok(delivered.body.attemptNumber === 2, "intento legítimo conserva secuencia tras rechazo");
 ok(delivered.body.fulfillment?.proofOfDelivery?.receivedBy === "Cliente CI", "proof of delivery se conserva como metadata");
 ok(delivered.body.fulfillment?.orderStatus === "DELIVERED", "fulfillment avanza Order mediante transición controlada");
 
@@ -414,6 +466,71 @@ const oldRetry=await api("/v1/fulfillments",{method:"POST",headers:{"content-typ
 ok(oldRetry.response.status===200&&oldRetry.body.replayed===true,"replay histórico con dirección residual conserva entrega original");
 const oldRow=await db`SELECT count(*)::int n,min(address_line) line FROM fulfillments WHERE order_id=${pickupOrder.id}`;
 ok(oldRow[0]?.n===1&&oldRow[0]?.line==="DEMO","no se reescribe ni duplica una entrega histórica");
+// DEMO: 101 newer shipments at another location test filtering before LIMIT.
+// The scoped operator must not receive an empty list just because foreign rows
+// occupy the most recent page.
+const otherLocation = Number((await db`
+  INSERT INTO locations(name,country_code,type,active) VALUES('Sucursal logística DEMO B','HN','store',TRUE)
+  RETURNING id`)[0].id);
+const scopeTag = crypto.randomUUID();
+await db`
+  INSERT INTO orders(order_number,public_token,channel,status,currency,location_id,idempotency_key,idempotency_hash,created_at)
+  SELECT ${scopeTag} || '-order-' || g, ${scopeTag} || '-token-' || g, 'WEB','PENDING_CONFIRMATION','HNL',
+    ${otherLocation},${scopeTag} || '-order-idem-' || g,'DEMO',NOW()+INTERVAL '1 day'
+  FROM generate_series(1,101) g`;
+await db`
+  INSERT INTO fulfillments(public_token,order_id,type,provider,tracking_reference,idempotency_key,idempotency_hash,created_at)
+  SELECT ${scopeTag} || '-ful-token-' || id,id,'STORE_PICKUP','DEMO',${scopeTag} || '-ref-' || id,
+    ${scopeTag} || '-ful-idem-' || id,'DEMO',NOW()+INTERVAL '1 day'
+  FROM orders WHERE location_id=${otherLocation}`;
+const [foreign] = await db`SELECT f.id FROM fulfillments f JOIN orders o ON o.id=f.order_id WHERE o.location_id=${otherLocation} LIMIT 1`;
+async function scopeStaff(role: string, location: number | null) {
+  const email = role.toLowerCase() + "-" + scopeTag + "@example.test";
+  const password = "DEMO-" + crypto.randomUUID() + "-A9!";
+  const hash = await Bun.password.hash(password, { algorithm: "argon2id" });
+  const [{id}] = await db`INSERT INTO staff_users(email_normalized,display_name,password_hash,status,email_verified_at)
+    VALUES(${email},'DEMO logística',${hash},'ACTIVE',NOW()) RETURNING id`;
+  const [r] = await db`SELECT id FROM roles WHERE code=${role}`;
+  await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type,scope_location_id)
+    VALUES(${id},${r.id},${location === null ? "GLOBAL" : "LOCATION"},${location})`;
+  const login = await api("/v1/auth/login", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email,password})});
+  ok(login.response.status === 200, "sesión DEMO " + role);
+  return { cookie: (login.response.headers.get("set-cookie") || "").split(";")[0] };
+}
+const scopeOperator = await scopeStaff("FULFILLMENT_OPERATOR",locationId);
+const scopeManager = await scopeStaff("MANAGER",locationId);
+const scopeAnalyst = await scopeStaff("ANALYST",locationId);
+const scopeInventory = await scopeStaff("INVENTORY_OPERATOR",locationId);
+const scopeGlobal = await scopeStaff("ADMIN",null);
+const listPath="/v1/internal/fulfillments";
+for (const [name,headers] of [["operador",scopeOperator],["encargada",scopeManager],["analista",scopeAnalyst]] as const) {
+  const list=await api(listPath,{headers});
+  ok(list.response.status===200 && list.body.data?.some((f:any)=>Number(f.id)===Number(deliveryFulfillment.id)) &&
+     list.body.data.every((f:any)=>Number(f.location_id)===locationId),
+    name+" ve solo su sucursal incluso con 101 entregas ajenas más recientes");
+  const own=await api(listPath+"?locationId="+locationId+"&status=DELIVERED",{headers});
+  ok(own.response.status===200 && own.body.data?.length>0 && own.body.data.every((f:any)=>Number(f.location_id)===locationId&&f.status==="DELIVERED"),
+    name+" filtra estado y sucursal propia");
+  ok((await api(listPath+"?locationId="+otherLocation,{headers})).response.status===403,name+" no enumera sucursal ajena");
+  ok((await api(listPath+"/"+foreign.id,{headers})).response.status===403,name+" no accede detalle ajeno");
+  ok((await api(listPath+"/"+deliveryFulfillment.id,{headers})).response.status===200,name+" conserva detalle propio");
+}
+ok((await api(listPath,{headers:scopeInventory})).response.status===403,"rol sin fulfillment.read no puede listar");
+const globalList=await api(listPath,{headers:scopeGlobal});
+ok(globalList.response.status===200&&globalList.body.data?.length===100&&globalList.body.data.every((f:any)=>Number(f.location_id)===otherLocation),
+  "administrador global conserva listado reciente y límite");
+const globalOwn=await api(listPath+"?locationId="+locationId,{headers:scopeGlobal});
+ok(globalOwn.response.status===200&&globalOwn.body.data?.length>0&&globalOwn.body.data.every((f:any)=>Number(f.location_id)===locationId),
+  "administrador global puede filtrar sucursal");
+ok((await api(listPath+"?locationId=bad",{headers:scopeGlobal})).response.status===400,"ubicación inválida no abre consulta global");
+
+// Remove only the synthetic newer queue rows. Other integration suites share
+// this disposable database and must not inherit the future-date crowding fixture.
+await db`DELETE FROM fulfillments WHERE order_id IN (
+  SELECT id FROM orders WHERE location_id=${otherLocation} AND idempotency_hash='DEMO'
+)`;
+await db`DELETE FROM orders WHERE location_id=${otherLocation} AND idempotency_hash='DEMO'`;
+
 if (failures) {
   console.error(failures + " fallo(s)");
   process.exit(1);

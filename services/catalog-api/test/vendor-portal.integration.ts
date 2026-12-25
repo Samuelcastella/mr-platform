@@ -233,12 +233,11 @@ const publicProduct = Array.isArray(visible.body?.data)
   ? visible.body.data.find((p: any) => Number(p.id) === productId)
   : null;
 ok(Boolean(publicProduct), "producto aprobado llega al catálogo público");
-ok(Number(publicProduct?.stock) === 4, "stock del proveedor llega al catálogo");
 ok(publicProduct?.commercialModel === "curated", "catálogo público expone clasificación revisada");
 ok(publicProduct?.defaultCondition === "new", "catálogo público expone condición revisada");
 
 const vendorLocation = await db`
-  SELECT supplier_id, type
+  SELECT id, supplier_id, type
   FROM locations
   WHERE supplier_id = ${supplierOneId}
   LIMIT 1`;
@@ -248,6 +247,13 @@ ok(
   vendorLocation[0].type === "vendor",
   "inventario externo queda aislado en ubicación del proveedor"
 );
+
+const vendorIsDefault=Number(visible.body.locationId)===Number(vendorLocation[0].id);
+ok(Number(publicProduct?.stock)===(vendorIsDefault?4:0), "catálogo por defecto muestra stock del proveedor únicamente si su ubicación es la reservable por defecto");
+const vendorScoped = await api("/v1/products?status=active&locationId=" + Number(vendorLocation[0].id));
+const vendorProduct = vendorScoped.body?.data?.find((p:any)=>Number(p.id)===productId);
+ok(vendorScoped.response.status===200&&Number(vendorScoped.body.locationId)===Number(vendorLocation[0].id)&&Number(vendorProduct?.stock)===4,
+  "stock del proveedor permanece disponible en su ubicación reservable explícita");
 
 const supplierTwo = await api("/v1/internal/suppliers", {
   method: "POST",

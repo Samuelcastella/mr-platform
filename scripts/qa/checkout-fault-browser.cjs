@@ -9,7 +9,7 @@ const origin="http://127.0.0.1:37892",baseline=process.env.MR_QA_BASELINE==="1";
   const p=await context.newPage();p.setDefaultTimeout(12000);
   await p.goto(origin+"/#/catalog");
   await p.getByRole("link",{name:"Ver Prenda DEMO flete",exact:true}).click();
-  await p.locator("#variant").selectOption(process.env.MR_QA_VARIANT);
+  await p.locator('[data-variant-id="'+process.env.MR_QA_VARIANT+'"]').click();
   await p.getByRole("button",{name:"Agregar al carrito"}).click();
   await p.locator('a[href="#/cart"]').first().click();await p.getByRole("button",{name:"Continuar compra"}).click();
   await p.locator("#name").fill(name);await p.locator("#phone").fill("00000000");

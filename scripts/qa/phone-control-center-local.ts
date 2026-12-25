@@ -162,6 +162,13 @@ try{
  ok((await request("/v1/fulfillments",null,{orderId:pickup.id,orderToken:"DEMO",type:"STORE_PICKUP"},"staff-phone-pickup:"+pickup.id+":fulfillment")).status===400,"prefijo de retiro administrativo no usable públicamente");
  const [records]=await db`SELECT f.id AS fid, c.id AS cid, p.id AS pid, p.status, p.amount_minor, f.type, f.quoted_shipping_minor, c.metadata->>'source' AS source
    FROM fulfillments f JOIN checkout_sessions c ON c.order_id=f.order_id JOIN payments p ON p.order_id=c.order_id WHERE f.order_id=${pickup.id}`;
+ // Scoped staff can see their own fulfillment queue without global grants.
+ const centerScope=await request("/v1/internal/fulfillments",mgr);
+ ok(centerScope.status===200&&centerScope.data.data.some((f:any)=>Number(f.id)===Number(records.fid))&&centerScope.data.data.every((f:any)=>Number(f.location_id)===locA),"encargada de sucursal lista su entrega");
+ ok((await request("/v1/internal/fulfillments?locationId="+locB,mgr)).status===403,"encargada no lista entregas de sucursal ajena");
+ const scopedPage=await (await cf("/fulfillment",mgr.jar)).text();
+ ok(scopedPage.includes('id="fulfillment-'+Number(records.fid)+'"')&&scopedPage.includes("Gestionar retiro telefónico")&&!scopedPage.includes("Acceso insuficiente"),"Control Center muestra cola de entregas a encargada acotada");
+ ok((await (await cf("/fulfillment",v.jar)).text()).includes("Acceso insuficiente"),"Control Center niega módulo al rol de inventario sin permiso");
  ok(records.status==="PENDING"&&Number(records.amount_minor)===3000&&records.type==="STORE_PICKUP"&&Number(records.quoted_shipping_minor)===0&&records.source==="staff_phone_pickup","un checkout, retiro y pago pendiente L30");
  ok(Number((await db`SELECT count(*) AS n FROM audit_events WHERE action='phone_pickup.configured' AND resource_id=${String(pickup.id)}`)[0].n)===1,"una auditoría de configuración");
  ok((await request("/v1/internal/fulfillments/"+records.fid+"/status",a,{status:"PREPARING"},crypto.randomUUID(),true,"PATCH")).status===409,"ruta genérica no elude preparación administrada");
