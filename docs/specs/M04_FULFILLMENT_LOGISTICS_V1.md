@@ -120,6 +120,17 @@ The storefront asks the API for the configured delivery option before final conf
 
 If no active rate / ETA exists, the server returns a quote-required response rather than inventing a price or delivery promise.
 
+### Validation hardening (P1 / 2026-12-24)
+
+- The configuration API accepts explicit JSON integers for the shipping amount in minor units and ETA days, or null/omission for an unknown value; empty strings and booleans are rejected rather than coerced to zero.
+- Honduras delivery-zone currency is HNL (default if omitted); a supplied currency must be HNL. Currency strings are not truncated to make an invalid code valid.
+- ETA must fit the nonnegative PostgreSQL INTEGER domain and its maximum cannot be below its minimum. A supplied active flag must be boolean.
+- Invalid configuration returns HTTP 400 and leaves the previously stored zone intact. An explicitly configured numeric zero remains legal; it does not mean an unknown rate.
+- A delivery attempt is committed only on successful fulfillment state transition. A rejected state transition must not persist a phantom attempt, advance the attempt sequence, or modify proof/COD collections. Retrying after the reason for rejection is resolved preserves the next legitimate sequence number.
+- Operational acceptance still requires the confirmed pickup address, hours, assigned staff and commercial tariffs/ETA. A DEMO rate is not a production quote.
+
+Verification: new regression tests in `services/catalog-api/test/fulfillment.integration.ts`; reproduced coercion and rejected-attempt persistence on main `71b2d9b2`. Candidate passed 95 isolated functional checks with PostgreSQL 18.7 and Bun 1.5.0; CI required before publication. No production data was changed.
+
 ## 5. Public delivery quote API
 
 `GET /v1/fulfillment/options?department=Cortés`
