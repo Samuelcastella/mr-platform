@@ -1,3 +1,5 @@
+import { expireOrderIfDueInTx } from "./orders";
+import {hasActiveCancellationReview} from "./cancellation-review";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
 
 type DB = any;
@@ -165,77 +167,8 @@ export async function ensureCheckoutSchema(db: DB) {
   await db`CREATE INDEX IF NOT EXISTS idx_payments_status_created ON payments(status, created_at DESC)`;
 }
 
-async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: number) => string) {
-  const key = clean(req.headers.get("idempotency-key"), 128);
-  if (key.length < 8) return json({ error: "idempotency_key_required" }, 400);
-
-  const length = Number(req.headers.get("content-length") || 0);
-  if (length > 32768) return json({ error: "payload_too_large" }, 413);
-
-  let body: any;
-  try { body = await req.json(); } catch { return json({ error: "invalid_json" }, 400); }
-
-  if (body?.amountMinor != null || body?.amount != null || body?.currency != null || body?.total != null) {
-    return json({ error: "client_amount_not_allowed" }, 400);
-  }
-
-  const orderId = Number(body?.orderId);
-  const orderToken = clean(body?.orderToken, 80);
-  const paymentMethod = clean(body?.paymentMethod, 40).toUpperCase();
-  const evidence = normalizeEvidence(body?.evidence, clean);
-
-  if (!Number.isSafeInteger(orderId) || orderId < 1) return json({ error: "invalid_order" }, 400);
-  if (!orderToken) return json({ error: "order_token_required" }, 401);
-  if (!METHODS.has(paymentMethod)) return json({ error: "invalid_payment_method" }, 400);
-
-  const normalized = { orderId, orderToken, paymentMethod, evidence };
-  const hash = requestHash(normalized);
-
-  const existing = await db`
-    SELECT id, idempotency_hash
-    FROM checkout_sessions
-    WHERE idempotency_key = ${key}
-    LIMIT 1`;
-  if (existing.length) {
-    if (existing[0].idempotency_hash !== hash) return json({ error: "idempotency_conflict" }, 409);
-    return json({ checkout: await loadCheckout(db, Number(existing[0].id)), replayed: true }, 200);
-  }
-
-  try {
-    const created: any = await db.begin(async (tx: DB) => {
-      const orders = await tx`
-        SELECT id, public_token, order_number, status, currency, grand_total_minor
-        FROM orders
-        WHERE id = ${orderId}
-        FOR UPDATE`;
-      if (!orders.length || orders[0].public_token !== orderToken) return { error: "order_not_found", status: 404 };
-
-      const order = orders[0];
-      if (!["PENDING_CONFIRMATION", "CONFIRMED"].includes(order.status)) {
-        return { error: "order_not_checkoutable", status: 409, orderStatus: order.status };
-      }
-
-      const prior = await tx`
-        SELECT id, idempotency_key
-        FROM checkout_sessions
-        WHERE order_id = ${orderId}
-        LIMIT 1`;
-      if (prior.length) {
-        return { error: "checkout_exists", status: 409, checkoutId: Number(prior[0].id) };
-      }
-
-      const fulfillmentRows = await tx`
-        SELECT id, type
-        FROM fulfillments
-        WHERE order_id = ${orderId}
-        LIMIT 1`;
-
-      if (paymentMethod === "CASH_ON_DELIVERY") {
-        if (!fulfillmentRows.length || fulfillmentRows[0].type === "STORE_PICKUP") {
-          return { error: "cod_requires_delivery", status: 409 };
-        }
-      }
-
+export async function insertCheckoutRecordsInTx(tx: DB, input: any) {
+  const {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows,source="storefront",actor="system"}=input;
       const token = crypto.randomUUID();
       const inserted = await tx`
         INSERT INTO checkout_sessions(
@@ -244,7 +177,7 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
         )
         VALUES(
           ${token}, ${orderId}, 'COMPLETED', ${paymentMethod}, ${order.currency},
-          ${Number(order.grand_total_minor)}, ${key}, ${hash}, ${JSON.stringify({ source: "storefront" })}::jsonb
+          ${Number(order.grand_total_minor)}, ${key}, ${hash}, CASE WHEN ${source}::text = 'staff_phone_pickup' THEN jsonb_build_object('source', ${source}::text) ELSE ${JSON.stringify({ source })}::jsonb END
         )
         RETURNING id`;
       const checkoutId = Number(inserted[0].id);
@@ -296,29 +229,122 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
 
       await tx`
         INSERT INTO payment_status_history(payment_id, from_status, to_status, actor, reason)
-        VALUES(${paymentId}, NULL, 'PENDING', 'system', 'checkout_created')`;
+        VALUES(${paymentId}, NULL, 'PENDING', ${actor}, 'checkout_created')`;
 
+  return {checkoutId,paymentId};
+}
+
+async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: number) => string) {
+  const key = clean(req.headers.get("idempotency-key"), 128);
+  if (key.startsWith("staff-phone-pickup:")) return json({ error: "reserved_idempotency_key" }, 400);
+  if (key.length < 8) return json({ error: "idempotency_key_required" }, 400);
+
+  const length = Number(req.headers.get("content-length") || 0);
+  if (length > 32768) return json({ error: "payload_too_large" }, 413);
+
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "invalid_json" }, 400); }
+
+  if (body?.amountMinor != null || body?.amount != null || body?.currency != null || body?.total != null) {
+    return json({ error: "client_amount_not_allowed" }, 400);
+  }
+
+  const orderId = Number(body?.orderId);
+  const orderToken = clean(body?.orderToken, 80);
+  const paymentMethod = clean(body?.paymentMethod, 40).toUpperCase();
+  const evidence = normalizeEvidence(body?.evidence, clean);
+
+  if (!Number.isSafeInteger(orderId) || orderId < 1) return json({ error: "invalid_order" }, 400);
+  if (!orderToken) return json({ error: "order_token_required" }, 401);
+  if (!METHODS.has(paymentMethod)) return json({ error: "invalid_payment_method" }, 400);
+
+  // Optional optimistic precondition for the new storefront, never a client-defined price.
+  const expected=body?.expectedAmountMinor,reviewed=body?.reviewedTotalMinor;
+  if(expected!==undefined&&(!Number.isSafeInteger(expected)||expected<0))return json({error:"invalid_expected_amount"},400);
+  if(reviewed!==undefined&&(!Number.isSafeInteger(reviewed)||reviewed<0))return json({error:"invalid_review_total"},400);
+  if(expected!==undefined&&reviewed!==undefined&&expected!==reviewed)return json({error:"conflicting_review_totals"},400);
+  // #157 alias uses the same canonical precondition/hash as #156; legacy clients omit both.
+  const expectedAmountMinor=expected??reviewed;
+  const normalized = { orderId, orderToken, paymentMethod, evidence,
+    ...(expectedAmountMinor===undefined?{}:{expectedAmountMinor}) };
+  const hash = requestHash(normalized);
+
+  const existing = await db`
+    SELECT id, idempotency_hash
+    FROM checkout_sessions
+    WHERE idempotency_key = ${key}
+    LIMIT 1`;
+  if (existing.length) {
+    if (existing[0].idempotency_hash !== hash) return json({ error: "idempotency_conflict" }, 409);
+    return json({ checkout: await loadCheckout(db, Number(existing[0].id)), replayed: true }, 200);
+  }
+
+  try {
+    const created: any = await db.begin(async (tx: DB) => {
+      const orders = await tx`
+        SELECT id, public_token, order_number, status, currency, grand_total_minor
+        FROM orders
+        WHERE id = ${orderId}
+        FOR UPDATE`;
+      if (!orders.length || orders[0].public_token !== orderToken) return { error: "order_not_found", status: 404 };
+
+      const order = orders[0];
+      if (!["PENDING_CONFIRMATION", "CONFIRMED"].includes(order.status)) {
+        return { error: "order_not_checkoutable", status: 409, orderStatus: order.status };
+      }
+
+      if(order.status==="PENDING_CONFIRMATION"&&await expireOrderIfDueInTx(tx,orderId))
+        return {error:"reservation_expired",status:409};
+      const prior = await tx`
+        SELECT id, idempotency_key
+        FROM checkout_sessions
+        WHERE order_id = ${orderId}
+        LIMIT 1`;
+      if (prior.length) {
+        return { error: "checkout_exists", status: 409, checkoutId: Number(prior[0].id) };
+      }
+
+      const fulfillmentRows = await tx`
+        SELECT id, type
+        FROM fulfillments
+        WHERE order_id = ${orderId}
+        LIMIT 1`;
+
+      if (paymentMethod === "CASH_ON_DELIVERY") {
+        if (!fulfillmentRows.length || fulfillmentRows[0].type === "STORE_PICKUP") {
+          return { error: "cod_requires_delivery", status: 409 };
+        }
+      }
+
+      if(expectedAmountMinor!==undefined&&Number(order.grand_total_minor)!==expectedAmountMinor)
+        return {error:expected===undefined&&reviewed!==undefined?"review_total_changed":"checkout_amount_changed",status:409};
       if (order.status === "PENDING_CONFIRMATION") {
+        if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
         const activeReservations = await tx`
           SELECT COUNT(*)::int AS count
           FROM inventory_reservations
           WHERE order_id = ${orderId}
             AND status = 'ACTIVE'
-            AND (expires_at IS NULL OR expires_at > NOW())`;
+            AND (expires_at IS NULL OR expires_at > clock_timestamp())`;
         if (Number(activeReservations[0]?.count || 0) < 1) {
+          if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
           throw new Error("reservation_not_active");
         }
 
         // Every active reservation must be valid; a single expired line blocks checkout.
         const reservationIntegrity = await tx`
           SELECT COUNT(*)::int AS total,
-                 COUNT(*) FILTER (WHERE expires_at IS NULL OR expires_at > NOW())::int AS valid
+                 COUNT(*) FILTER (WHERE expires_at IS NULL OR expires_at > clock_timestamp())::int AS valid
           FROM inventory_reservations
           WHERE order_id = ${orderId} AND status = 'ACTIVE'`;
         if (Number(reservationIntegrity[0]?.total || 0) !== Number(reservationIntegrity[0]?.valid || 0)) {
+          if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
           throw new Error("reservation_not_active");
         }
 
+      }
+      const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows});
+      if (order.status === "PENDING_CONFIRMATION") {
         await tx`
           UPDATE inventory_reservations
           SET expires_at = NULL, updated_at = NOW()
@@ -441,7 +467,31 @@ export async function handleCheckout(req: Request, url: URL, db: DB, clean: (v: 
       return json({ error: "invalid_status" }, 400);
     }
 
+    const [managed] = await db`SELECT 1 AS present FROM payments p JOIN checkout_sessions c ON c.id=p.checkout_session_id
+      WHERE p.id=${id} AND c.metadata->>'source'='staff_phone_pickup'`;
+    if (managed) return json({error:"managed_phone_pickup"},409);
+
     const result: any = await db.begin(async (tx: DB) => {
+      // Match Order-first lock hierarchy used by cancellation/checkout.
+      const [order]=await tx`SELECT o.id,o.status FROM orders o JOIN payments p ON p.order_id=o.id
+        WHERE p.id=${id} FOR UPDATE OF o`;
+      if(!order)return {error:"not_found",status:404};
+      if(target==="PAID"&&["CANCELLED","PENDING_CONFIRMATION"].includes(order.status)){
+        await writeAuditEvent(tx,{...auditActor(auth.actor),action:"payment.confirmation_requires_review",resourceType:"Payment",
+          resourceId:id,locationId:Number(locationRows[0].location_id),outcome:"FAILURE",reason:"payment_order_requires_review"});
+        return {error:"payment_order_requires_review",status:409};
+      }
+      if(await hasActiveCancellationReview(tx,Number(order.id))){
+        const [pickup]=await tx`SELECT 1 AS present FROM payments p JOIN orders o ON o.id=p.order_id
+          JOIN fulfillments f ON f.order_id=o.id WHERE p.id=${id} AND o.channel='WEB' AND f.type='STORE_PICKUP' AND p.method='CASH'`;
+        if(pickup)return {error:"cancellation_review_active",status:409};
+      }
+      if(target==="PAID"&&auth.actor.type==="USER"){
+        const [webCash]=await tx`SELECT 1 AS present FROM payments p JOIN orders o ON o.id=p.order_id
+          JOIN fulfillments f ON f.order_id=o.id WHERE p.id=${id} AND o.channel='WEB' AND f.type='STORE_PICKUP' AND p.method='CASH'`;
+        if(webCash)return {error:"web_pickup_cash_receipt_required",status:409};
+      }
+
       const rows = await tx`
         SELECT id, status
         FROM payments

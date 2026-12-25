@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 let source = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 // Isolate startup; exercise the actual view functions and catalog synchronization.
 source = source.slice(0, source.indexOf('brand.onclick='));
-const storage = () => ({ removeItem(key) { delete this[key]; } });
+const storage = () => ({ getItem(key) { return this[key] ?? null; }, setItem(key,value) { this[key] = String(value); }, removeItem(key) { delete this[key]; } });
 const input = { value: '' }, app = { dataset: {}, innerHTML: '', focus() {} }, statusNode = {};
 const nav = ['#/', '#/catalog', '#/brand'].map(href => ({
   attrs: { href }, getAttribute(key) { return this.attrs[key]; },
@@ -20,7 +20,7 @@ const document = {
   getElementById(id) { return id === 'status' ? statusNode : null; },
 };
 const context = vm.createContext({
-  console, URL, Intl, document, app, location: { hash: '#/catalog', origin: 'https://example.com' },
+  console, URL, Intl, TextEncoder, document, app, location: { hash: '#/catalog', origin: 'https://example.com' },
   sessionStorage: storage(), localStorage: storage(),
   window: { scrollTo() {}, setTimeout() {} },
   setTimeout() {}, clearTimeout() {}, addEventListener() {}, removeEventListener() {},
@@ -93,6 +93,36 @@ const run = code => vm.runInContext(code, context);
   assert.match(run("productView('c5')"), /id="variantPrice">Precio por confirmar/);
   assert.equal(run("products.find(p=>p.id==='c6').price"), 30.5);
 
+  // Size and availability must refer to the same variant, not the product total.
+  context.fetch = async () => ({ ok: true, json: async () => ({ data: [
+    { id: 7, name: 'Jeans demo', category: 'Pantalones', brand: 'Marca Única',
+      defaultCondition: 'second_hand', stock: 2, price: 30, images: [
+        {url:'/assets/front.svg', altText:'Frente'}, {url:'/assets/back.svg',altText:'Espalda'},
+        {url:'javascript:alert(1)', altText:'No válida'},
+      ], variants:[
+        {id:71,size:'10',available:0,price:30}, {id:72,size:'12',available:2,price:30},
+      ] },
+    { id: 8, name: 'Otro jean demo', category: 'Pantalones', defaultCondition:'new',
+      stock:1,price:45,variants:[{id:81,size:'10',available:1,price:45}] },
+    { id: 9, name: 'Sin condición confirmada', stock:0,price:null,variants:[] },
+  ] }) });
+  await run('syncCatalog()');
+  run("catalogSize='10';catalogAvailable=true");
+  assert.equal(run("filteredProducts().map(p=>p.id).join(',')"), 'c8');
+  run("catalogCondition='second_hand'");
+  assert.equal(run('filteredProducts().length'), 0);
+  run('catalogAvailable=false');
+  assert.equal(run("filteredProducts().map(p=>p.id).join(',')"), 'c7');
+  run("resetCatalog();catalogQuery='marca unica pantalon'");
+  assert.equal(run("filteredProducts().map(p=>p.id).join(',')"), 'c7');
+  assert.match(run('catalog()'), /1 producto para/);
+  assert.match(run("cards([products[0]])"), /Segunda mano · Talla 12/);
+  assert.match(run("productView('c7')"), /Condición: Segunda mano/);
+  assert.doesNotMatch(run("productView('c9')"), /Condición:/);
+  assert.match(run("productView('c7')"), /Ver foto 2 de 2/);
+  assert.doesNotMatch(run("productView('c7')"), /javascript:alert/);
+  run('resetCatalog()');
+
   // Exact-variant purchase behavior: no product-level auto-selection.
   context.fetch = async () => ({ ok: true, json: async () => ({ data: [
     { id: 1, name: 'Camisa negra', category: 'Ropa', price: 320, stock: 3,
@@ -105,7 +135,34 @@ const run = code => vm.runInContext(code, context);
   ] }) });
   await run('syncCatalog()');
   assert.match(run("productView('c1')"), /Seleccionar variante/);
+  // Preview quote is isolated from checkout, including an out-of-order response.
+  const previewField={value:"Cortés",isConnected:true},previewBox={textContent:"",isConnected:true};
+  const previousQuery=document.querySelector;
+  document.querySelector=(q)=>q==="#previewDepartment"?previewField:q==="#previewQuote"?previewBox:previousQuery.call(document,q);
+  const responses=[];
+  const checkoutQuoteBefore=run("sessionStorage.mrDeliveryQuote");
+  context.fetch=()=>new Promise(resolve=>responses.push(resolve));
+  const prevQuote=run("loadProductDeliveryPreview()");
+  previewField.value="Francisco Morazán";
+  const nextQuote=run("loadProductDeliveryPreview()");
+  const reply=(department,shippingMinor)=>({ok:true,json:async()=>({department,options:[{type:"LOCAL_DELIVERY",shippingMinor,currency:"HNL",etaMinDays:1,etaMaxDays:2,quoteRequired:false}]})});
+  responses[1](reply("Francisco Morazán",12000));await nextQuote;
+  responses[0](reply("Cortés",6000));await prevQuote;
+  assert.match(previewBox.textContent,/120/);
+  assert.equal(run("sessionStorage.mrDeliveryQuote"),checkoutQuoteBefore);
+  document.querySelector=previousQuery;
+
   assert.match(run("cards()"), /Elegir opciones/);
+
+  // Legacy uncertainty and known pending attempts must not open a fresh checkout.
+  run("sessionStorage.setItem('mrOrderIdempotency','legacy-qa')");
+  assert.match(run('checkoutView()'), /No pudimos identificar el intento anterior/);
+  assert.doesNotMatch(run('checkoutView()'), /Reanudar pedido/);
+  run("sessionStorage.removeItem('mrOrderIdempotency');sessionStorage.setItem('mrCheckoutAttemptV1',JSON.stringify({fingerprint:'qa',orderNumber:'DEMO-1'}))");
+  assert.match(run('cartView()'), /Reanudar pedido/);
+  assert.match(run('reviewView()'), /DEMO-1/);
+  assert.doesNotMatch(run('checkoutView()'), /Finalizar pedido/);
+  run("sessionStorage.removeItem('mrCheckoutAttemptV1')");
 
   // Cart from before the rollout must require an explicit choice, even with
   // exactly one available server-side variant.
@@ -153,7 +210,10 @@ const run = code => vm.runInContext(code, context);
   assert.equal(run('cart().length'),2);
   assert.match(run('reviewView()'), /Pedido no disponible/);
   run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH'})");
+  assert.match(run('reviewView()'), /Revisa nuevamente la entrega/);
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH',fulfillmentType:'STORE_PICKUP',deliveryQuote:pickupQuote(),reviewed:reviewedDelivery(pickupQuote(),98000,98000)})");
   assert.match(run('reviewView()'), /L · Negro/);
+  assert.match(run('reviewView()'), /Total a confirmar/);
 
 
   // The real checkout code must post the customer's exact chosen variant IDs.
@@ -164,9 +224,13 @@ const run = code => vm.runInContext(code, context);
       return { ok:true, json:async()=>({order:{id:88,token:'order-88',orderNumber:'MR-88',status:'PENDING_CONFIRMATION',createdAt:'2026-10-21T10:00:00Z'}}) };
     }
     if (url === '/api/v1/fulfillments')
-      return { ok:true, json:async()=>({fulfillment:{id:77,token:'ful-77',type:'STORE_PICKUP',status:'PENDING',destination:{}}}) };
-    if (url === '/api/v1/checkouts')
-      return { ok:true, json:async()=>({checkout:{id:99,token:'chk-99',orderStatus:'CONFIRMED',paymentMethod:'CASH',currency:'HNL',amountMinor:100000,payment:{status:'PENDING'}}}) };
+      return { ok:true, json:async()=>({fulfillment:{id:77,token:'ful-77',type:'STORE_PICKUP',provider:'MR',status:'PENDING',destination:{},quote:{shippingMinor:0,currency:'HNL',etaMinDays:0,etaMaxDays:0}}}) };
+    if (url === '/api/v1/orders/88?token=order-88')
+      return {ok:true,json:async()=>({order:{id:88,token:'order-88',orderNumber:'MR-88',status:'PENDING_CONFIRMATION',subtotalMinor:98000,grandTotalMinor:98000,currency:'HNL'}})};
+    if (url === '/api/v1/checkouts') {
+      assert.equal(JSON.parse(options.body).expectedAmountMinor,98000);
+      return { ok:true, json:async()=>({checkout:{id:99,token:'chk-99',orderStatus:'CONFIRMED',paymentMethod:'CASH',currency:'HNL',amountMinor:98000,payment:{status:'PENDING'}}}) };
+    }
     return { ok:true, json:async()=>({}) };
   };
   await run('confirmOrder()');
@@ -175,6 +239,25 @@ const run = code => vm.runInContext(code, context);
     [{variantId:11,quantity:2},{variantId:12,quantity:1}]);
   assert.equal(run('localStorage.mrCart'),undefined,'cart clears only after server checkout success');
   run('localStorage.mrCart='+JSON.stringify(savedCart));
+
+  // A changed checkout fingerprint cannot post. If a replay's state cannot be
+  // independently verified, preserve the pending attempt and never charge.
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'DEMO',phone:'0000',delivery:'Retiro en tienda',payment:'CASH'});sessionStorage.setItem('mrCheckoutAttemptV1',JSON.stringify({items:[{variantId:11,quantity:1}],fingerprint:'changed',orderKey:'demo-order-key',fulfillmentKey:'demo-ful-key',checkoutKey:'demo-checkout-key'}))");
+  let replayRequests=[];
+  context.fetch=async(url)=>{replayRequests.push(url);throw Error('not expected')};
+  await run('confirmOrder()');
+  assert.equal(replayRequests.length,0);
+  assert.equal(run('hasPendingCheckout()'),true);
+  await run("(async()=>{const a=readCheckoutAttempt();a.fingerprint=await checkoutFingerprint(JSON.parse(sessionStorage.mrCheckout),a.items);sessionStorage.setItem(checkoutAttemptKey,JSON.stringify(a))})()");
+  context.fetch=async(url)=>{replayRequests.push(url);if(url==='/api/v1/orders')return {ok:true,json:async()=>({replayed:true,order:{id:89,token:'order-89',status:'PENDING_CONFIRMATION'}})};return {ok:false};};
+  await run('confirmOrder()');
+  assert.deepEqual(replayRequests,['/api/v1/orders','/api/v1/orders/89?token=order-89']);
+  assert.equal(run('hasPendingCheckout()'),true);
+  assert.equal(run('localStorage.mrCart'),savedCart);
+  assert.equal(await run("closeExpiredCheckout({status:'CANCELLED',cancellationReason:'customer_cancelled'})"),false);
+  assert.equal(run('hasPendingCheckout()'),true);
+  run("sessionStorage.removeItem('mrCheckoutAttemptV1');sessionStorage.removeItem('mrCheckout')");
+  console.log('Checkout conflict checks: changed fingerprint and unverifiable replay stay blocked.');
 
   // A saved exact variant that disappears from the authoritative catalog
   // becomes blocked rather than being remapped to a different SKU.
@@ -186,6 +269,90 @@ const run = code => vm.runInContext(code, context);
   assert.equal(run('cartReady()'), false);
   assert.match(run('cartView()'), /Selecciona una variante disponible/);
   assert.match(run('checkoutView()'), /Revisa las variantes del carrito/);
+
+  // Pickup tracking uses server state and never invents readiness on a stale response.
+  run("location.hash='#/orders';orderVerification=new Map();saveOrderRefs([{id:88,token:'order-88',orderNumber:'<img src=x>',status:'CONFIRMED',checkoutId:99,checkoutToken:'chk-99',paymentMethod:'CASH',paymentStatus:'PENDING',grandTotalMinor:3000,currency:'HNL',fulfillmentId:77,fulfillmentToken:'ful-77',fulfillmentType:'STORE_PICKUP',fulfillmentStatus:'PENDING'}])");
+  let orderState='CONFIRMED', deliveryState='PENDING', payState='PENDING', failDelivery=false, failPayment=false;
+  let scheduled=0, trackingRequests=0;
+  context.setTimeout=()=>{scheduled++};
+  context.fetch=async url=>{
+    if(url.includes('?token='))trackingRequests++;
+    if(url.includes('/orders/88?'))return {ok:true,json:async()=>({order:{id:88,orderNumber:'<img src=x>',status:orderState}})};
+    if(url.includes('/fulfillments/77?'))return {ok:!failDelivery,json:async()=>({fulfillment:{id:77,orderId:88,orderStatus:orderState,type:'STORE_PICKUP',status:deliveryState}})};
+    if(url.includes('/checkouts/99?'))return {ok:!failPayment,json:async()=>({checkout:{id:99,orderId:88,amountMinor:3000,currency:'HNL',paymentMethod:'CASH',payment:{status:payState}}})};
+    return {ok:false};
+  };
+  run('render()');const onEntry=scheduled;
+  await run('refreshOrders()');
+  assert.equal(trackingRequests,3);
+  assert.equal(scheduled,onEntry,'render after refresh must not schedule another refresh');
+  assert.match(app.innerHTML,/Pedido recibido/);
+  assert.match(app.innerHTML,/Espera a que esté listo/);
+  assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  assert.doesNotMatch(app.innerHTML,/<img src=x>|order-88|chk-99|ful-77/);
+  orderState='PROCESSING';deliveryState='PREPARING';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/Todavía no está listo/);
+  orderState='READY';deliveryState='READY';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/aria-current="step"[^>]*><span[^>]*>3<\/span>Listo para retirar/);
+  assert.match(app.innerHTML,/Confirma con la tienda la ubicación y el horario/);
+  failDelivery=true;
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/No pudimos verificar toda la información/);
+  assert.match(app.innerHTML,/Consulta el estado actual antes de ir/);
+  assert.doesNotMatch(app.innerHTML,/aria-current="step"/);
+  failDelivery=false;failPayment=true;payState='PAID';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  assert.match(app.innerHTML,/No pudimos verificar toda la información/);
+  failPayment=false;await run('refreshOrders()');
+  assert.match(app.innerHTML,/Efectivo · Recibido/);
+  orderState='COMPLETED';deliveryState='DELIVERED';payState='PENDING';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/El retiro está registrado/);
+  assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  orderState='CANCELLED';deliveryState='READY';
+  await run('refreshOrders()');
+  assert.match(app.innerHTML,/Este pedido está cancelado/);
+  assert.doesNotMatch(app.innerHTML,/aria-current="step"/);
+  context.setTimeout=()=>{};
+  console.log('Tracking checks passed: actual statuses, partial failures, no recursive refresh, cancellation, and escaped references.');
+
+  // Public return page: exact historical line, quantity available and separate resolution.
+  run(`returnPage={id:'88',loading:false,order:{id:88,status:'COMPLETED',items:[{id:7,quantity:2,productName:'<img src=x>',sku:'DEMO-A',variant:{size:'10',color:'Negro'}}]},returns:[],hasMore:false,error:'',notice:''}`);
+  assert.match(run("returnView('88')"),/Solicitar revisión de una prenda/);
+  assert.match(run("returnView('88')"),/Talla o ajuste/);
+  assert.match(run("returnView('88')"),/max="2"/);
+  assert.doesNotMatch(run("returnView('88')"),/<img src=x>|order-88|chk-99/);
+  run(`returnPage.returns=[{returnNumber:'RET-DEMO',status:'APPROVED',requestedResolution:'REFUND',resolutionStatus:'PENDING_HANDOFF',items:[{orderItemId:7,quantityRequested:1,sku:'DEMO-A',productName:'Demostración'}]}]`);
+  assert.match(run("returnView('88')"),/max="1"/);
+  assert.match(run("returnView('88')"),/Resolución económica pendiente/);
+  run('returnPage.returns[0].items[0].quantityRequested=2');
+  assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión/);
+  run("returnPage.returns[0].status='REJECTED'");
+  assert.match(run("returnView('88')"),/max="2"/);
+  run("returnPage.order.status='CONFIRMED'");
+  assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión/);
+  assert.match(run("returnView('88')"),/registrada como entregada/);
+  run("returnPage.order.status='COMPLETED';sessionStorage.setItem(attemptReturnKey(88),JSON.stringify({key:'demo-key',payload:{}}))");
+  assert.match(run("returnView('88')"),/Reanudar solicitud/);
+  assert.doesNotMatch(run("returnView('88')"),/Enviar solicitud de revisión|demo-key/);
+  run("sessionStorage.removeItem(attemptReturnKey(88))");
+  run(`returnPage.returns=[{returnNumber:'RET-DEMO',status:'COMPLETED',requestedResolution:'REFUND',resolutionStatus:'RESOLVED',items:[{orderItemId:7,quantityRequested:1,sku:'DEMO-A',productName:'Prenda DEMO'}],cashReceipt:{amountMinor:3000,currency:'HNL',method:'CASH',disbursedOn:'2026-12-20',items:[{orderItemId:7,quantity:1,amountMinor:3000}],receiptReference:'NO-PUBLICAR'}}]`);
+  assert.match(run("returnView('88')"),/Reembolso registrado en efectivo/);
+  assert.match(run("returnView('88')"),/Reembolso registrado L\s30/);
+  assert.doesNotMatch(run("returnView('88')"),/NO-PUBLICAR/);
+  run('returnPage.returns[0].cashReceipt=null;returnPage.returns[0].resolutionStatus="PENDING_HANDOFF"');
+  assert.match(run("returnView('88')"),/Resolución económica pendiente/);
+  assert.doesNotMatch(run("returnView('88')"),/Reembolso registrado en efectivo/);
+  run("returnPage.returns[0].requestedResolution='EXCHANGE';returnPage.returns[0].status='COMPLETED'");
+  assert.match(run("returnView('88')"),/Cambio solicitado · disponibilidad por confirmar/);
+  assert.doesNotMatch(run("returnView('88')"),/Resolución económica pendiente|Reembolso registrado en efectivo/);
+  run("returnPage.returns[0].status='CANCELLED'");
+  assert.match(run("returnView('88')"),/Solicitud cerrada sin sustitución registrada/);
+  assert.doesNotMatch(run("returnCaseCard(returnPage.returns[0])"),/disponibilidad por confirmar|Reembolso registrado/);
+  console.log('Returns design checks: exact line, remaining quantity, pending resolution, rejection, and resume.');
 
   // Journey: scroll updates, no film requests, teardown removes pending work.
   const callbacks = new Map(); let next = 0, scroll = 0, fetches = 0;

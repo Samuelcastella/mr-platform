@@ -8,6 +8,8 @@ test("COD without a delivery rejects before any checkout/payment insert", async 
   const query = async (parts: TemplateStringsArray) => {
     const sql = parts.join("?").replace(/\s+/g," ").trim();
     if (/^(INSERT|UPDATE|DELETE)/.test(sql)) { writes.push(sql); throw Error("unexpected_write"); }
+    // Pending fixture has no due reservation; expiry preflight is read-only.
+    if (sql.startsWith("SELECT r.id FROM inventory_reservations r JOIN orders o") && sql.includes("clock_timestamp()")) return [];
     if (sql.includes("FROM checkout_sessions")) return [];
     if (sql.includes("FROM orders")) return [{
       id:1, public_token:"order-token", order_number:"MR-TEST", status:"PENDING_CONFIRMATION",

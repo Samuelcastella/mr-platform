@@ -175,6 +175,42 @@ try {
     "Control Center establece sesión StaffUser y CSRF"
   );
 
+  // M12 physical count: actual staff/BFF form, without granting global catalog/procurement.
+  const countVariantId=Number((await db`INSERT INTO product_variants(product_id,sku,size,color,cost,price,currency,active)
+    VALUES(${purchaseProductId},${"COUNT-DEMO-"+crypto.randomUUID()},'S','Azul',0,30,'HNL',TRUE) RETURNING id`)[0].id);
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${countVariantId},${purchaseLocationId},3,1)`;
+  const otherCountLocation=Number((await db`INSERT INTO locations(name,country_code,type,active) VALUES('DEMO otra sucursal','HN','store',TRUE) RETURNING id`)[0].id);
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${countVariantId},${otherCountLocation},40,0)`;
+  const countEmail="m12-count-"+crypto.randomUUID()+"@example.test", countPassword="M12-"+crypto.randomUUID()+"-9Z!";
+  const countUser=Number((await db`INSERT INTO staff_users(email_normalized,display_name,password_hash,status,email_verified_at)
+    VALUES(${countEmail},'DEMO Inventory Operator',${await Bun.password.hash(countPassword,{algorithm:"argon2id"})},'ACTIVE',NOW()) RETURNING id`)[0].id);
+  await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type,scope_location_id)
+    SELECT ${countUser},id,'LOCATION',${purchaseLocationId} FROM roles WHERE code='INVENTORY_OPERATOR'`;
+  const countLogin=await fetch(centerBase+"/login",{method:"POST",redirect:"manual",body:new URLSearchParams({email:countEmail,password:countPassword})});
+  const countCookies=cookieHeaderFrom(countLogin),countCsrf=cookieValue(countCookies,"mrcc_csrf");
+  const countPage="/inventory-adjustments?locationId="+purchaseLocationId+"&variantId="+countVariantId;
+  const countHtml=await (await fetch(centerBase+countPage,{headers:{cookie:countCookies}})).text();
+  ok(countLogin.status===303&&countHtml.includes("Físico registrado: <strong>3</strong> · Reservado: 1 · Disponible: 2"),"operadora acotada abre conteo exacto en Control Center");
+  ok(!countHtml.includes("DEMO otra sucursal"),"selector no muestra sucursal ajena");
+  const wrongCount=await (await fetch(centerBase+"/inventory-adjustments?locationId="+otherCountLocation+"&variantId="+countVariantId,{headers:{cookie:countCookies}})).text();
+  ok(wrongCount.includes("Ubicación no autorizada")&&!wrongCount.includes("Físico registrado:"),"ubicación ajena no cae silenciosamente en otra");
+  const countKey=countHtml.match(/name="key" value="([0-9a-f-]{36})"/)?.[1]||"";
+  const countBody=new URLSearchParams({csrf:countCsrf,locationId:String(purchaseLocationId),variantId:String(countVariantId),expectedQuantity:"3",countedQuantity:"2",note:"DEMO conteo",key:countKey,confirmed:"yes"});
+  const countSubmit=()=>fetch(centerBase+"/inventory-adjustments/count",{method:"POST",redirect:"manual",headers:{cookie:countCookies},body:countBody});
+  const countResults=await Promise.all([countSubmit(),countSubmit()]);
+  ok(countResults.every(r=>r.status===303&&r.headers.get("location")?.includes("n=created")),"formulario conteo reintenta mismo borrador");
+  const countList=await (await fetch(centerBase+countPage,{headers:{cookie:countCookies}})).text();
+  ok(countList.includes("Físico esperado 3 · Físico contado 2 · Diferencia -1")&&!countList.includes(">Aplicar al Kardex<"),"operadora ve diferencia sin permiso de aplicar");
+  const countRows=await db`SELECT r.id FROM inventory_adjustment_requests r JOIN inventory_adjustment_lines l ON l.adjustment_request_id=r.id WHERE l.variant_id=${countVariantId}`;
+  ok(countRows.length===1&&Number((await db`SELECT quantity FROM inventory WHERE variant_id=${countVariantId} AND location_id=${purchaseLocationId}`)[0].quantity)===3,"borrador único sin movimiento físico");
+  const countRequestId=Number(countRows[0]?.id);
+  const ccCountAction=(verb:string,cookie:string,token:string)=>fetch(centerBase+"/inventory-adjustments/"+countRequestId+"/"+verb,{method:"POST",redirect:"manual",headers:{cookie},body:new URLSearchParams({csrf:token,locationId:String(purchaseLocationId)})});
+  ok((await ccCountAction("submit",countCookies,countCsrf)).headers.get("location")?.includes("n=submitted"),"operadora envía solicitud desde el panel");
+  ok((await ccCountAction("approve",cookies,csrf)).headers.get("location")?.includes("n=approved"),"otro usuario aprueba en el panel");
+  ok((await ccCountAction("post",cookies,csrf)).headers.get("location")?.includes("n=posted"),"supervisor aplica ajuste desde el panel");
+  const physical=(await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${countVariantId} AND location_id=${purchaseLocationId}`)[0];
+  ok(Number(physical.quantity)===2&&Number(physical.reserved)===1,"cantidad exacta y reserva intacta tras aplicar desde panel");
+
   const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8xUAAAAASUVORK5CYII="),c=>c.charCodeAt(0));
   const catalog = await fetch(centerBase + "/catalog", {headers:{cookie:cookies}});
   const catalogHtml = await catalog.text();
@@ -454,6 +490,160 @@ try {
     "acciones del panel quedan auditadas como usuario humano"
   );
 
+  // M09: a customer request reaches the actual staff UI, and physical/financial stages remain separate.
+  const returnToken=crypto.randomUUID();
+  const [retOrder]=await db`
+    INSERT INTO orders(order_number,public_token,channel,status,currency,subtotal_minor,discount_total_minor,tax_total_minor,shipping_total_minor,grand_total_minor,location_id,idempotency_key,idempotency_hash)
+    VALUES(${"MR-RETURN-DEMO-"+crypto.randomUUID()},${returnToken},'WEB','COMPLETED','HNL',60000,0,0,0,60000,${purchaseLocationId},${crypto.randomUUID()},${crypto.randomUUID()}) RETURNING id`;
+  const [retItem]=await db`
+    INSERT INTO order_items(order_id,variant_id,sku_snapshot,product_name_snapshot,variant_snapshot,quantity,unit_price_minor,currency,line_total_minor)
+    VALUES(${retOrder.id},${purchaseVariantId},'RETURN-DEMO','Prenda DEMO posventa','{}'::jsonb,2,30000,'HNL',60000) RETURNING id`;
+  const publicReturn=await jsonApi("/v1/orders/"+retOrder.id+"/returns",{method:"POST",headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID()},body:JSON.stringify({orderToken:returnToken,items:[{orderItemId:Number(retItem.id),quantity:2}],reasonCode:"FIT",reasonNote:"DEMO <img src=x>",requestedResolution:"REFUND"})});
+  ok(publicReturn.response.status===201,"solicitud pública creada para control center");
+  const rId=publicReturn.body.returnCase.id,detail="/returns/"+rId;
+  const getDetail=async()=>await (await fetch(centerBase+detail,{headers:{cookie:cookies}})).text();
+  const queueHtml=await (await fetch(centerBase+"/returns",{headers:{cookie:cookies}})).text();
+  ok(queueHtml.includes(publicReturn.body.returnCase.returnNumber)&&queueHtml.includes(detail),"cola incluye solicitud pública y enlace exacto");
+  const firstDetail=await getDetail();
+  ok(firstDetail.includes("Prenda DEMO posventa")&&firstDetail.includes("DEMO &lt;img src=x&gt;")&&!firstDetail.includes("DEMO <img src=x>")&&firstDetail.includes("Aprobar solicitud"),"detalle muestra prenda y motivo escapado antes de aprobar");
+  const postAction=async(action:string,fields:Record<string,string>)=>fetch(centerBase+detail+"/"+action,{method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,...fields}),redirect:"manual"});
+  const [beforeReturnStock]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${purchaseVariantId} AND location_id=${purchaseLocationId}`;
+  const missingApprove=await postAction("approve",{});
+  ok(missingApprove.headers.get("location")?.includes("n=error"),"no aprueba sin confirmación explícita");
+  const approveReturn=await postAction("approve",{confirmed:"yes"});
+  ok(approveReturn.headers.get("location")?.includes("n=action")&&(await getDetail()).includes("Registrar recepción completa"),"aprueba y habilita recepción física");
+  const receiveReturn=await postAction("receive",{confirmed:"yes"});
+  ok(receiveReturn.headers.get("location")?.includes("n=action")&&(await getDetail()).includes("Registrar inspección"),"registra recepción y habilita inspección");
+  const [returnLine]=await db`SELECT id FROM return_items WHERE return_case_id=${rId}`;
+  const fields={confirmed:"yes",["disp_"+returnLine.id+"_RESTOCK"]:"1",["disp_"+returnLine.id+"_DAMAGED"]:"0",["disp_"+returnLine.id+"_QUARANTINE"]:"1",["disp_"+returnLine.id+"_RETURN_TO_SUPPLIER"]:"0"};
+  const badInspect=await postAction("inspect",{...fields,["disp_"+returnLine.id+"_QUARANTINE"]:"0"});
+  ok(badInspect.headers.get("location")?.includes("n=error"),"inspección rechaza suma distinta de unidades recibidas");
+  const inspect=await postAction("inspect",fields);
+  ok(inspect.headers.get("location")?.includes("n=action"),"inspección registra disposición explícita");
+  const [stockAfter]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${purchaseVariantId} AND location_id=${purchaseLocationId}`;
+  ok(stockAfter.quantity===beforeReturnStock.quantity+1&&stockAfter.reserved===beforeReturnStock.reserved,"solo repone la unidad apta para venta");
+  const retryInspect=await postAction("inspect",fields);
+  const [stockRetried]=await db`SELECT quantity FROM inventory WHERE variant_id=${purchaseVariantId} AND location_id=${purchaseLocationId}`;
+  ok(retryInspect.headers.get("location")?.includes("n=action")&&stockRetried.quantity===stockAfter.quantity,"reintento inspección no duplica reposición");
+  const closeReturn=await postAction("complete",{confirmed:"yes"});
+  ok(closeReturn.headers.get("location")?.includes("n=action"),"control center completa gestión física");
+  const history=await jsonApi("/v1/orders/"+retOrder.id+"/returns?token="+returnToken);
+  ok(history.body.returns?.[0]?.status==="COMPLETED"&&history.body.returns?.[0]?.resolutionStatus==="PENDING_HANDOFF","cliente ve cierre físico y resolución económica pendiente");
+  // M09-M03 cash return: actual checkout, pickup, receipt and reconciliation, no provider disbursement.
+  const [cashProduct]=await db`INSERT INTO products(name,slug,category,brand,status,default_condition) VALUES('Jean DEMO efectivo',${"demo-cash-"+crypto.randomUUID()},'Pantalones','DEMO','active','second_hand') RETURNING id`;
+  const [cashVariant]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${cashProduct.id},${"DEMO-CASH-"+crypto.randomUUID()},'10','Negro',30,'HNL',TRUE) RETURNING id`;
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${cashVariant.id},${purchaseLocationId},2,0)`;
+  const publicPost=async(path:string,body:any)=>jsonApi(path,{method:"POST",headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID()},body:JSON.stringify(body)});
+  const adminPost=async(path:string,body:any,method="POST")=>jsonApi(path,{method,headers:{"content-type":"application/json","idempotency-key":crypto.randomUUID(),"x-internal-key":serviceKey},body:JSON.stringify(body)});
+  const cashOrder=(await publicPost("/v1/orders",{locationId:purchaseLocationId,channel:"WEB",customer:{name:"DEMO",phone:"5555-3333"},items:[{variantId:Number(cashVariant.id),quantity:2}]})).body.order;
+  const cashFul=(await publicPost("/v1/fulfillments",{orderId:cashOrder.id,orderToken:cashOrder.token,type:"STORE_PICKUP"})).body.fulfillment;
+  const cashCheckout=(await publicPost("/v1/checkouts",{orderId:cashOrder.id,orderToken:cashOrder.token,paymentMethod:"CASH"})).body.checkout;
+  ok(cashCheckout.amountMinor===6000&&cashCheckout.payment.status==="PENDING","pedido real de prueba L60: cobro pendiente");
+  for(const status of ["PREPARING","READY"]){
+    const step=await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status},"PATCH");
+    ok(step.response.status===200,"retiro DEMO "+status);
+  }
+  ok((await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status:"DELIVERED"},"PATCH")).response.status===409,"retiro sin cobro bloqueado");
+  ok((await adminPost("/v1/internal/payments/"+cashCheckout.payment.id+"/status",{status:"PAID",reason:"cash test"},"PATCH")).response.status===200,"cobro L60 confirmado");
+  ok((await adminPost("/v1/internal/fulfillments/"+cashFul.id+"/status",{status:"DELIVERED"},"PATCH")).response.status===200,"retiro DEMO DELIVERED");
+  // Fault injection in disposable fixture: emulate legacy delivered order with
+  // unresolved payment. New production API cannot create this state.
+  await db`UPDATE payments SET status='PENDING' WHERE id=${cashCheckout.payment.id}`;
+  const cashReturn=async(disposition:string)=>{
+    const made=await publicPost("/v1/orders/"+cashOrder.id+"/returns",{orderToken:cashOrder.token,requestedResolution:"REFUND",reasonCode:"FIT",items:[{orderItemId:cashOrder.items[0].id,quantity:1}]});
+    ok(made.response.status===201,"solicitud de una unidad");
+    const id=made.body.returnCase.id;
+    const d="/v1/internal/returns/"+id;
+    for(const [step,body] of [["approve",{}],["receive",{locationId:purchaseLocationId}]] as const)ok((await adminPost(d+"/"+step,body)).response.ok,"devolución "+step);
+    const line=(await jsonApi(d,{headers:{"x-internal-key":serviceKey}})).body.returnCase.items[0];
+    ok((await adminPost(d+"/inspect",{items:[{returnItemId:line.id,dispositions:[{disposition,quantity:1}]}]})).response.status===201,"inspección "+disposition);
+    ok((await adminPost(d+"/complete",{})).response.status===200,"cierre físico separado de efectivo");
+    return id;
+  };
+  const firstCashReturn=await cashReturn("RESTOCK");
+  const fPath="/v1/internal/returns/"+firstCashReturn+"/cash-receipt",fUi="/returns/"+firstCashReturn;
+  const staffRead=async(path:string)=>jsonApi(path,{headers:{cookie:cookies}});
+  const directStaff=async(path:string,body:any,key:string)=>jsonApi(path,{method:"POST",headers:{cookie:cookies,"content-type":"application/json","x-csrf-token":csrf,"idempotency-key":key},body:JSON.stringify(body)});
+  const today=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Tegucigalpa",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const ref="DEMO-RC-"+crypto.randomUUID(),ev={amountMinor:3000,receiptReference:ref,disbursedOn:today,disbursed:true};
+  const unpaid=await staffRead(fPath);
+  ok(!unpaid.body.eligible&&unpaid.body.reason==="payment_not_paid","no se presenta reembolso de efectivo no cobrado");
+  ok((await directStaff(fPath,ev,"demo-unpaid-key")).response.status===409,"no permite constancia antes del pago");
+  ok((await adminPost(fPath,ev)).response.status===403,"credencial de servicio no puede registrar efectivo");
+  // Restore the previously confirmed fixture state without generating a second
+  // payment confirmation. The refund still uses the historical L30 price.
+  await db`UPDATE payments SET status='PAID' WHERE id=${cashCheckout.payment.id}`;
+  await db`UPDATE product_variants SET price=80 WHERE id=${cashVariant.id}`;
+  const quote=await staffRead(fPath);
+  ok(quote.body.eligible&&quote.body.quote.amountMinor===3000&&quote.body.quote.collectedMinor===6000,"importe histórico L30, nunca precio actual L80");
+  ok((await directStaff(fPath,{...ev,amountMinor:3100},"demo-bad-amount")).response.status===409,"importe alterado rechazado");
+  ok((await directStaff(fPath,{...ev,disbursedOn:"2099-01-01"},"demo-future-date")).response.status===400,"fecha futura rechazada");
+  const cashHtml=await (await fetch(centerBase+fUi,{headers:{cookie:cookies}})).text();
+  ok(cashHtml.includes("Registrar constancia de reembolso")&&cashHtml.includes("L 30.00"),"Control Center muestra importe y confirmación explícita");
+  const postReceipt=async(id:number,values:Record<string,string>)=>fetch(centerBase+"/returns/"+id+"/cash-receipt",{method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,...values}),redirect:"manual"});
+  const form={confirmed:"yes",amountMinor:"3000",receiptReference:ref,disbursedOn:today};
+  ok((await postReceipt(firstCashReturn,{...form,confirmed:"no"})).headers.get("location")?.includes("n=error"),"sin confirmación de desembolso no registra");
+  const [stockBeforeCash]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${cashVariant.id} AND location_id=${purchaseLocationId}`;
+  const retries=await Promise.all([postReceipt(firstCashReturn,form),postReceipt(firstCashReturn,form)]);
+  ok(retries.every(r=>r.headers.get("location")?.includes("n=action")),"doble envío devuelve la misma constancia");
+  const [oneReceipt]=await db`SELECT count(*)::int n,sum(amount_minor)::int amount FROM return_cash_receipts WHERE payment_id=${cashCheckout.payment.id}`;
+  const [partialPayment]=await db`SELECT status,amount_minor FROM payments WHERE id=${cashCheckout.payment.id}`;
+  const [stockAfterCash]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${cashVariant.id} AND location_id=${purchaseLocationId}`;
+  ok(oneReceipt.n===1&&oneReceipt.amount===3000&&partialPayment.status==="PARTIALLY_REFUNDED"&&Number(partialPayment.amount_minor)===6000,"una constancia de L30 y cobro original L60 intacto");
+  ok(JSON.stringify(stockBeforeCash)===JSON.stringify(stockAfterCash),"el registro financiero nunca mueve stock");
+  const partialSummary=await staffRead(fPath);
+  ok(partialSummary.body.paymentSummary?.retainedMinor===3000&&partialSummary.body.paymentSummary?.refundedMinor===3000,"resumen financiero: efectivo neto L30, no margen");
+  ok((await postReceipt(firstCashReturn,{...form,amountMinor:"2900"})).headers.get("location")?.includes("n=error"),"reintento con importe distinto rechazado");
+  const customerHistory=await jsonApi("/v1/orders/"+cashOrder.id+"/returns?token="+cashOrder.token);
+  const firstHistory=customerHistory.body.returns.find((c:any)=>c.id===firstCashReturn);
+  ok(firstHistory.resolutionStatus==="RESOLVED"&&firstHistory.cashReceipt.amountMinor===3000&&firstHistory.cashReceipt.method==="CASH"&&firstHistory.cashReceipt.items[0].amountMinor===3000&&!JSON.stringify(firstHistory).includes(ref.toUpperCase()),"cliente ve importe por artículo y método sin comprobante interno");
+  const secondCashReturn=await cashReturn("DAMAGED");
+  ok((await postReceipt(secondCashReturn,form)).headers.get("location")?.includes("n=error"),"referencia de recibo duplicada no se acepta en otra devolución");
+  ok((await postReceipt(secondCashReturn,{...form,receiptReference:"DEMO-RC-"+crypto.randomUUID()})).headers.get("location")?.includes("n=action"),"segundo desembolso distinto devuelve saldo restante");
+  const [fullPayment]=await db`SELECT status,amount_minor FROM payments WHERE id=${cashCheckout.payment.id}`;
+  const [finalCashStock]=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${cashVariant.id} AND location_id=${purchaseLocationId}`;
+  const [fullReceipts]=await db`SELECT count(*)::int n,sum(amount_minor)::int amount FROM return_cash_receipts WHERE payment_id=${cashCheckout.payment.id}`;
+  ok(fullPayment.status==="REFUNDED"&&Number(fullPayment.amount_minor)===6000&&fullReceipts.n===2&&fullReceipts.amount===6000,"reembolso acumulado L60 exacto; pago histórico intacto");
+  ok(Number(finalCashStock.quantity)===1&&Number(finalCashStock.reserved)===0,"prenda dañada no se reincorpora aunque se reembolse");
+  const fullSummary=await staffRead(fPath);
+  ok(fullSummary.body.paymentSummary?.retainedMinor===0&&fullSummary.body.paymentSummary?.refundedMinor===6000,"saldo neto final cero calculado del ledger");
+  const [auditCash]=await db`SELECT count(*)::int n FROM audit_events WHERE action='return.cash_receipt_recorded'`;
+  ok(auditCash.n===2,"dos registros financieros con auditoría de operador");
+  // M09 exchange: the physical case is not a replacement order or a refund.
+  const [exchangeProduct]=await db`INSERT INTO products(name,slug,category,brand,status,default_condition) VALUES('Prenda DEMO cambio',${"demo-exchange-"+crypto.randomUUID()},'Pantalones','DEMO','active','second_hand') RETURNING id`;
+  const [exchangeVariant]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${exchangeProduct.id},${"DEMO-EXCHANGE-"+crypto.randomUUID()},'10','Negro',30,'HNL',TRUE) RETURNING id`;
+  await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${exchangeVariant.id},${purchaseLocationId},2,0)`;
+  const xo=(await publicPost("/v1/orders",{locationId:purchaseLocationId,channel:"WEB",customer:{name:"DEMO",phone:"0000-0000"},items:[{variantId:Number(exchangeVariant.id),quantity:2}]})).body.order;
+  const xf=(await publicPost("/v1/fulfillments",{orderId:xo.id,orderToken:xo.token,type:"STORE_PICKUP"})).body.fulfillment;
+  const xc=(await publicPost("/v1/checkouts",{orderId:xo.id,orderToken:xo.token,paymentMethod:"CASH"})).body.checkout;
+  for(const status of ["PREPARING","READY"])ok((await adminPost("/v1/internal/fulfillments/"+xf.id+"/status",{status},"PATCH")).response.ok,"retiro cambio DEMO "+status);
+  ok((await adminPost("/v1/internal/payments/"+xc.payment.id+"/status",{status:"PAID",reason:"DEMO exchange"},"PATCH")).response.ok,"cobro L60 cambio DEMO");
+  ok((await adminPost("/v1/internal/fulfillments/"+xf.id+"/status",{status:"DELIVERED"},"PATCH")).response.ok,"retiro cambio DEMO DELIVERED");
+  const snapshot=async()=> (await db`SELECT (SELECT count(*)::int FROM orders) AS orders,(SELECT count(*)::int FROM inventory_reservations) AS reservations,(SELECT count(*)::int FROM payments) AS payments,(SELECT count(*)::int FROM return_cash_receipts) AS receipts`)[0];
+  const beforeExchange=await snapshot();
+  const madeExchange=await publicPost("/v1/orders/"+xo.id+"/returns",{orderToken:xo.token,requestedResolution:"EXCHANGE",reasonCode:"FIT",items:[{orderItemId:xo.items[0].id,quantity:1}]});
+  ok(madeExchange.response.status===201,"cliente solicita cambio exacto");
+  const xi=madeExchange.body.returnCase.id,xpath="/returns/"+xi;
+  const exchangeHtml=async()=>await (await fetch(centerBase+xpath,{headers:{cookie:cookies}})).text();
+  const firstExchange=await exchangeHtml();
+  ok(firstExchange.includes("Cambio solicitado · disponibilidad por confirmar")&&firstExchange.includes("Estado del cambio")&&!firstExchange.includes("Registrar constancia de reembolso"),"panel distingue disponibilidad pendiente de reembolso");
+  const qExchange=await (await fetch(centerBase+"/returns",{headers:{cookie:cookies}})).text();
+  ok(qExchange.includes(madeExchange.body.returnCase.returnNumber)&&qExchange.includes("Cambio solicitado · disponibilidad por confirmar"),"cola muestra petición de cambio");
+  const xpost=(action:string,fields:Record<string,string>)=>fetch(centerBase+xpath+"/"+action,{method:"POST",headers:{cookie:cookies},body:new URLSearchParams({csrf,...fields}),redirect:"manual"});
+  for(const action of ["approve","receive"])ok((await xpost(action,{confirmed:"yes"})).headers.get("location")?.includes("n=action"),"cambio "+action);
+  const [xiLine]=await db`SELECT id FROM return_items WHERE return_case_id=${xi}`;
+  ok((await xpost("inspect",{confirmed:"yes",["disp_"+xiLine.id+"_RESTOCK"]:"0",["disp_"+xiLine.id+"_DAMAGED"]:"0",["disp_"+xiLine.id+"_QUARANTINE"]:"1",["disp_"+xiLine.id+"_RETURN_TO_SUPPLIER"]:"0"})).headers.get("location")?.includes("n=action"),"cambio cuarentena no repone");
+  ok((await xpost("complete",{confirmed:"yes"})).headers.get("location")?.includes("n=action"),"gestión física cambio completa");
+  const endExchange=await exchangeHtml();
+  ok(endExchange.includes("Gestión física finalizada")&&endExchange.includes("Cambio solicitado · disponibilidad por confirmar")&&!endExchange.includes("Registrar constancia de reembolso"),"cierre físico mantiene cambio pendiente");
+  const exchangeHistory=await jsonApi("/v1/orders/"+xo.id+"/returns?token="+xo.token);
+  const xCase=exchangeHistory.body.returns.find((x:any)=>x.id===xi);
+  ok(xCase.status==="COMPLETED"&&xCase.requestedResolution==="EXCHANGE"&&xCase.resolutionStatus==="PENDING_HANDOFF"&&!xCase.cashReceipt,"cliente conserva cambio pendiente sin reintegro");
+  ok(JSON.stringify(beforeExchange)===JSON.stringify(await snapshot()),"cambio no crea pedido, reserva, pago ni constancia");
+  const exchangePayment=(await db`SELECT status,amount_minor FROM payments WHERE id=${xc.payment.id}`)[0];
+  const exchangeStock=(await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${exchangeVariant.id} AND location_id=${purchaseLocationId}`)[0];
+  ok(exchangePayment.status==="PAID"&&Number(exchangePayment.amount_minor)===6000&&Number(exchangeStock.quantity)===0&&Number(exchangeStock.reserved)===0,"cobro original y stock sin sustituto preservados");
+  ok((await directStaff("/v1/internal/returns/"+xi+"/cash-receipt",ev,"demo-exchange-cash-refusal")).response.status===409,"cambio no se convierte a reembolso automáticamente");
   const logout = await fetch(centerBase + "/logout", {
     method: "POST",
     redirect: "manual",

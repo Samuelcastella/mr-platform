@@ -1,4 +1,4 @@
-import { transitionOrderInTx } from "./orders";
+import { transitionOrderInTx, expireOrderIfDueInTx } from "./orders";
 import { acceptHeavyQuoteInTx } from "./heavy-quote-acceptance";
 import { auditActor, authorizeInternal, writeAuditEvent, type InternalActor } from "./auth";
 
@@ -125,7 +125,7 @@ async function ensureCodCollection(tx: DB, fulfillmentId: number, orderId: numbe
 async function loadFulfillment(db: DB, id: number) {
   const rows = await db`
     SELECT
-      f.id, f.public_token, f.order_id, o.order_number, o.status AS order_status,
+      f.id, f.public_token, f.order_id, o.order_number, o.status AS order_status,o.grand_total_minor,
       f.type, f.status, f.provider, f.tracking_reference,
       f.department, f.municipality, f.address_line, f.address_reference,
       f.recipient_name, f.recipient_phone,
@@ -159,6 +159,7 @@ async function loadFulfillment(db: DB, id: number) {
     orderId: Number(row.order_id),
     orderNumber: row.order_number,
     orderStatus: row.order_status,
+    orderTotalMinor: Number(row.grand_total_minor),
     type: row.type,
     status: row.status,
     provider: row.provider,
@@ -389,8 +390,45 @@ async function getOptions(url: URL, db: DB, clean: (v: unknown, max: number) => 
   });
 }
 
+export async function insertFulfillmentRecordsInTx(tx: DB, input: any) {
+  const {orderId,type,quote,department,municipality,addressLine,addressReference,recipientName,recipientPhone,key,hash,actor="public"}=input;
+      const token = crypto.randomUUID();
+      const tracking = trackingReference();
+      const rows = await tx`
+        INSERT INTO fulfillments(
+          public_token, order_id, type, status, provider, tracking_reference,
+          department, municipality, address_line, address_reference,
+          recipient_name, recipient_phone, quoted_shipping_minor, currency,
+          eta_min_days, eta_max_days, idempotency_key, idempotency_hash
+        )
+        VALUES(
+          ${token}, ${orderId}, ${type}, 'PENDING', ${quote.provider}, ${tracking},
+          ${department}, ${municipality}, ${addressLine}, ${addressReference},
+          ${recipientName}, ${recipientPhone}, ${quote.shippingMinor}, ${quote.currency},
+          ${quote.etaMinDays}, ${quote.etaMaxDays}, ${key}, ${hash}
+        )
+        RETURNING id`;
+      const fulfillmentId = Number(rows[0].id);
+
+      await tx`
+        INSERT INTO fulfillment_status_history(fulfillment_id, from_status, to_status, actor, reason)
+        VALUES(${fulfillmentId}, NULL, 'PENDING', ${actor}, 'fulfillment_created')`;
+
+      await tx`
+        INSERT INTO fulfillment_tracking_events(
+          fulfillment_id, event_type, status, description, location_text
+        )
+        VALUES(
+          ${fulfillmentId}, 'FULFILLMENT_CREATED', 'PENDING',
+          'Fulfillment created', ${department || "Store pickup"}
+        )`;
+
+  return fulfillmentId;
+}
+
 async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: number) => string) {
   const key = clean(req.headers.get("idempotency-key"), 128);
+  if (key.startsWith("staff-phone-pickup:")) return json({ error: "reserved_idempotency_key" }, 400);
   if (key.length < 8) return json({ error: "idempotency_key_required" }, 400);
 
   const length = Number(req.headers.get("content-length") || 0);
@@ -415,9 +453,10 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
   const orderToken = clean(body?.orderToken, 80);
   const type = clean(body?.type, 32).toUpperCase();
   const department = type === "STORE_PICKUP" ? null : normalizeDepartment(body?.department, clean);
-  const municipality = clean(body?.municipality, 120) || null;
-  const addressLine = clean(body?.addressLine, 500) || null;
-  const addressReference = clean(body?.addressReference, 500) || null;
+  const rawMunicipality = clean(body?.municipality,120)||null,rawAddressLine=clean(body?.addressLine,500)||null,rawAddressReference=clean(body?.addressReference,500)||null;
+  const municipality = type==="STORE_PICKUP"?null:rawMunicipality;
+  const addressLine = type==="STORE_PICKUP"?null:rawAddressLine;
+  const addressReference = type==="STORE_PICKUP"?null:rawAddressReference;
   const recipientName = clean(body?.recipientName, 120) || null;
   const recipientPhone = clean(body?.recipientPhone, 80) || null;
 
@@ -441,6 +480,8 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
     heavyQuoteId
   };
   const hash = requestHash(normalized);
+  const legacyPickupHash=type==="STORE_PICKUP"?requestHash({...normalized,municipality:rawMunicipality,addressLine:rawAddressLine,addressReference:rawAddressReference}):hash;
+  const matchingHash=(stored:string)=>stored===hash||stored===legacyPickupHash;
 
   const existing = await db`
     SELECT id, idempotency_hash
@@ -448,7 +489,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
     WHERE idempotency_key = ${key}
     LIMIT 1`;
   if (existing.length) {
-    if (existing[0].idempotency_hash !== hash) return json({ error: "idempotency_conflict" }, 409);
+    if (!matchingHash(existing[0].idempotency_hash)) return json({ error: "idempotency_conflict" }, 409);
     return json({ fulfillment: await loadFulfillment(db, Number(existing[0].id)), replayed: true }, 200);
   }
 
@@ -497,6 +538,8 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
         return { error: "order_not_fulfillable", status: 409, orderStatus: order.status };
       }
 
+      if(order.status==="PENDING_CONFIRMATION"&&await expireOrderIfDueInTx(tx,orderId))
+        return {error:"reservation_expired",status:409};
       const checkout = await tx`SELECT id FROM checkout_sessions WHERE order_id = ${orderId} LIMIT 1`;
       if (checkout.length) return { error: "fulfillment_must_precede_checkout", status: 409 };
 
@@ -543,37 +586,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
           WHERE id = ${orderId}`;
       }
 
-      const token = crypto.randomUUID();
-      const tracking = trackingReference();
-      const rows = await tx`
-        INSERT INTO fulfillments(
-          public_token, order_id, type, status, provider, tracking_reference,
-          department, municipality, address_line, address_reference,
-          recipient_name, recipient_phone, quoted_shipping_minor, currency,
-          eta_min_days, eta_max_days, idempotency_key, idempotency_hash
-        )
-        VALUES(
-          ${token}, ${orderId}, ${type}, 'PENDING', ${quote.provider}, ${tracking},
-          ${department}, ${municipality}, ${addressLine}, ${addressReference},
-          ${recipientName}, ${recipientPhone}, ${quote.shippingMinor}, ${quote.currency},
-          ${quote.etaMinDays}, ${quote.etaMaxDays}, ${key}, ${hash}
-        )
-        RETURNING id`;
-      const fulfillmentId = Number(rows[0].id);
-
-      await tx`
-        INSERT INTO fulfillment_status_history(fulfillment_id, from_status, to_status, actor, reason)
-        VALUES(${fulfillmentId}, NULL, 'PENDING', 'public', 'fulfillment_created')`;
-
-      await tx`
-        INSERT INTO fulfillment_tracking_events(
-          fulfillment_id, event_type, status, description, location_text
-        )
-        VALUES(
-          ${fulfillmentId}, 'FULFILLMENT_CREATED', 'PENDING',
-          'Fulfillment created', ${department || "Store pickup"}
-        )`;
-
+      const fulfillmentId = await insertFulfillmentRecordsInTx(tx, {orderId,type,quote,department,municipality:type==="STORE_PICKUP"?null:municipality,addressLine:type==="STORE_PICKUP"?null:addressLine,addressReference:type==="STORE_PICKUP"?null:addressReference,recipientName,recipientPhone,key,hash});
       return { fulfillmentId };
     });
 
@@ -586,7 +599,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
         FROM fulfillments
         WHERE idempotency_key = ${key}
         LIMIT 1`;
-      if (rows.length && rows[0].idempotency_hash === hash) {
+      if (rows.length && matchingHash(rows[0].idempotency_hash)) {
         return json({ fulfillment: await loadFulfillment(db, Number(rows[0].id)), replayed: true }, 200);
       }
       return json({ error: "idempotency_conflict" }, 409);
@@ -597,7 +610,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
 }
 
 
-async function transitionFulfillmentInTx(
+export async function transitionFulfillmentInTx(
   tx: DB,
   id: number,
   target: string,
@@ -607,12 +620,16 @@ async function transitionFulfillmentInTx(
 ) {
   if (!STATUSES.has(target)) return { error: "invalid_status", status: 400 };
 
+  // Match checkout, expiry and staff pickup lock order: Order first, then Fulfillment.
+  const orderRows=await tx`SELECT o.id FROM orders o JOIN fulfillments f ON f.order_id=o.id
+    WHERE f.id=${id} FOR UPDATE OF o`;
+  if(!orderRows.length)return {error:"not_found",status:404};
   const rows = await tx`
     SELECT f.id, f.order_id, f.type, f.status, o.status AS order_status
     FROM fulfillments f
     JOIN orders o ON o.id = f.order_id
     WHERE f.id = ${id}
-    FOR UPDATE OF f, o`;
+    FOR UPDATE OF f`;
   if (!rows.length) return { error: "not_found", status: 404 };
 
   const f = rows[0];
@@ -645,17 +662,30 @@ async function transitionFulfillmentInTx(
     };
   }
 
+  // A pickup is a direct handoff, never a courier dispatch.
+  if(f.type==="STORE_PICKUP"&&target==="DISPATCHED")
+    return {error:"pickup_dispatch_not_allowed",status:409};
+  if(f.type==="STORE_PICKUP"&&target==="DELIVERED"){
+    const [paid]=await tx`SELECT p.id FROM payments p JOIN orders o ON o.id=p.order_id
+      WHERE p.order_id=${Number(f.order_id)} AND p.status='PAID'
+        AND p.method IN ('CASH','BANK_TRANSFER') AND p.amount_minor=o.grand_total_minor
+        AND p.currency=o.currency FOR UPDATE OF p`;
+    if(!paid)return {error:"pickup_payment_required",status:409};
+  }
+
   // Never dispatch an unpaid prepaid order. COD is permitted only with a pending collection.
   if (target === "DISPATCHED") {
     const payments = await tx`
-      SELECT p.method, p.status, c.status AS collection_status
-      FROM payments p
+      SELECT p.method, p.status, c.status AS collection_status,
+             p.amount_minor=o.grand_total_minor AND p.currency=o.currency AS exact_payment,
+             c.expected_amount_minor=p.amount_minor AND c.currency=p.currency AS exact_collection
+      FROM payments p JOIN orders o ON o.id=p.order_id
       LEFT JOIN cod_collections c ON c.payment_id = p.id AND c.fulfillment_id = ${id}
       WHERE p.order_id = ${Number(f.order_id)}
       FOR UPDATE OF p`;
     const authorized = payments.some((p: any) =>
-      p.status === "PAID" ||
-      (p.method === "CASH_ON_DELIVERY" && p.status === "PENDING" && p.collection_status === "PENDING")
+      p.exact_payment === true && (p.status === "PAID" ||
+      (p.method === "CASH_ON_DELIVERY" && p.status === "PENDING" && p.collection_status === "PENDING" && p.exact_collection === true))
     );
     if (!authorized) return { error: "dispatch_payment_required", status: 409 };
   }
@@ -967,7 +997,13 @@ export async function handleFulfillment(
     const rows = await db`
       SELECT f.id, f.order_id, o.order_number, o.location_id, f.type, f.status, f.provider,
              f.department, f.municipality, f.quoted_shipping_minor, f.currency,
-             f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at
+             f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at,
+             EXISTS(SELECT 1 FROM cancellation_reviews r WHERE r.order_id=o.id AND r.status IN ('REQUESTED','REVIEWING')) AS cancellation_review_active,
+             EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.status='PAID'
+               AND p.method IN ('CASH','BANK_TRANSFER') AND p.amount_minor=o.grand_total_minor AND p.currency=o.currency) AS pickup_payment_confirmed,
+             EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,
+             (EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id)
+             OR EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id)) AS cancellation_requires_review
       FROM fulfillments f
       JOIN orders o ON o.id = f.order_id
       WHERE (${status || null}::text IS NULL OR f.status = ${status || null}::text)
@@ -1029,6 +1065,10 @@ export async function handleFulfillment(
       mutation: true
     });
     if (!auth.ok) return auth.response;
+
+    const [managed] = await db`SELECT 1 AS present FROM fulfillments f JOIN checkout_sessions c ON c.order_id=f.order_id
+      WHERE f.id=${id} AND c.metadata->>'source'='staff_phone_pickup'`;
+    if (managed) return json({error:"managed_phone_pickup"},409);
 
     const actorLabel =
       auth.actor.type === "USER" ? "staff:" + auth.actor.userId : "service:" + auth.actor.service;
@@ -1107,6 +1147,9 @@ export async function handleFulfillment(
     }
 
     const outcome: any = await db.begin(async (tx: DB) => {
+      const lockedOrder=await tx`SELECT o.id FROM orders o JOIN fulfillments f ON f.order_id=o.id
+        WHERE f.id=${fulfillmentId} FOR UPDATE OF o`;
+      if(!lockedOrder.length)return {error:"not_found",status:404};
       const currentRows = await tx`
         SELECT id, status
         FROM fulfillments

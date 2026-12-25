@@ -115,6 +115,16 @@ const tampered = await api("/v1/checkouts", {
 });
 ok(tampered.response.status === 400 && tampered.body.error === "client_amount_not_allowed", "cliente no puede fijar monto");
 
+const aliasRequest=(fields:Record<string,unknown>,key="ci-checkout-alias-001")=>api("/v1/checkouts",{
+  method:"POST",headers:{"content-type":"application/json","idempotency-key":key},
+  body:JSON.stringify({orderId:cashOrder.id,orderToken:cashOrder.token,paymentMethod:"CASH",...fields})
+});
+const staleAlias=await aliasRequest({reviewedTotalMinor:31999});
+ok(staleAlias.response.status===409&&staleAlias.body.error==="review_total_changed","alias #157 rechaza diferencia de un centavo");
+const disagree=await aliasRequest({reviewedTotalMinor:32000,expectedAmountMinor:31999});
+ok(disagree.response.status===400&&disagree.body.error==="conflicting_review_totals","dos alias contradictorios rechazados antes de pagar");
+const beforeAlias=await db`SELECT count(*)::int AS n FROM payments WHERE order_id=${cashOrder.id}`;
+ok(Number(beforeAlias[0].n)===0,"no existe pago por intentos de precio inválidos");
 const cashCheckoutResp = await createCheckout("ci-checkout-cash-001", cashOrder, "CASH");
 ok(cashCheckoutResp.response.status === 201, "crea checkout CASH");
 const cashCheckout = cashCheckoutResp.body.checkout;
@@ -251,19 +261,18 @@ await db`
   SET expires_at = NOW() - INTERVAL '1 minute'
   WHERE order_id = ${multiOrder.id} AND variant_id = ${transferVariant} AND status = 'ACTIVE'`;
 const rejectedMulti = await createCheckout("ci-checkout-partial-expiry", multiOrder, "CASH");
-ok(rejectedMulti.response.status === 409 && rejectedMulti.body.error === "reservation_not_active",
+ok(rejectedMulti.response.status === 409 && rejectedMulti.body.error === "reservation_expired",
   "checkout rechaza pedido cuando solo una de dos reservas está vencida");
 const multiState = await db`
   SELECT status FROM orders WHERE id = ${multiOrder.id}`;
-ok(multiState[0]?.status === "PENDING_CONFIRMATION", "checkout rechazado no confirma pedido");
+ok(multiState[0]?.status === "CANCELLED", "checkout vencido cancela el pedido completo");
 const multiPayments = await db`SELECT COUNT(*)::int AS count FROM payments WHERE order_id = ${multiOrder.id}`;
 ok(Number(multiPayments[0]?.count) === 0, "checkout rechazado no crea pagos");
 const multiReservationsAfter = await db`
-  SELECT variant_id, expires_at FROM inventory_reservations
-  WHERE order_id = ${multiOrder.id} AND status = 'ACTIVE'`;
-ok(multiReservationsAfter.length === 2 && multiReservationsAfter.some((r: any) =>
-  Number(r.variant_id) === transferVariant && r.expires_at != null),
-  "checkout rechazado no extiende reservas vencidas");
+  SELECT variant_id, status FROM inventory_reservations
+  WHERE order_id = ${multiOrder.id}`;
+ok(multiReservationsAfter.length === 2 && multiReservationsAfter.every((r: any) => r.status === "EXPIRED"),
+  "vencimiento cancela ambas reservas sin extenderlas");
 
 // Signed simulated gateway events: concurrent replay, late payment exception, no SALE.
 const webhookSecret = Bun.env.SIMULATED_PAYMENT_WEBHOOK_SECRET;
@@ -814,6 +823,17 @@ ok(statusPaymentAfter[0]?.status === "PENDING" &&
    "ninguna observación de estado altera Payment, Order ni SALE Kardex");
 
 }
+
+const aliasProduct=await db`INSERT INTO products(name,slug,category,status) VALUES('DEMO alias checkout','demo-alias-checkout','Ropa','active') RETURNING id`;
+const aliasVariant=await db`INSERT INTO product_variants(product_id,sku,price,currency,active) VALUES(${aliasProduct[0].id},'DEMO-ALIAS-CHECKOUT',30,'HNL',TRUE) RETURNING id`;
+await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${aliasVariant[0].id},${locationId},1,0)`;
+const aliasOrder=(await createOrder("ci-alias-success",Number(aliasVariant[0].id))).body.order;
+const aliasSuccess= (fields:Record<string,unknown>)=>api("/v1/checkouts",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-alias-success-checkout"},body:JSON.stringify({orderId:aliasOrder.id,orderToken:aliasOrder.token,paymentMethod:"CASH",...fields})});
+const firstAlias=await aliasSuccess({reviewedTotalMinor:3000});
+const canonReplay=await aliasSuccess({expectedAmountMinor:3000});
+ok(firstAlias.response.status===201&&canonReplay.response.status===200&&firstAlias.body.checkout.payment.id===canonReplay.body.checkout.payment.id,"alias válido comparte el mismo hash e importe exacto con el contrato canónico");
+const aliasPaymentCount=await db`SELECT count(*)::int n FROM payments WHERE order_id=${aliasOrder.id}`;
+ok(Number(aliasPaymentCount[0].n)===1,"mismo pago pendiente tras reintento con alias canónico");
 
 if (failures) {
   console.error(failures + " fallo(s)");

@@ -1,0 +1,12 @@
+# M03/M09 — Pedido histórico cobrado y actualización escalonada (QA)
+
+Ensayo sobre base PostgreSQL 18 nueva y exclusivamente DEMO, inicializada desde el API realmente desplegado 3651a13b. Un pedido de dos prendas L30 (L60) se crea mediante API, se registra el pago efectivo ficticio y completa retiro; el pedido conserva SKU, talla, moneda, total, referencia, pago y movimiento SALE. Cambiar el precio del catálogo a L80 no altera el pedido histórico.
+
+Actualizar al API candidato sobre la misma base sin TRUNCATE. Ejecutar storefront d0fe92c6 y Control Center 7ad73d69 reales (servidores HTTP) contra el candidato: consulta de pedido/checkout y listado de operación. Solicitar devolución de una unidad, aprobar, recibir, inspeccionar RESTOCK y completar. Comprobar pago PAID y resolución pendiente hasta que operador autorizado registre una constancia DEMO de entrega de L30; reintento idéntico no duplica dinero ni stock. Verificar cantidad física +1, saldo histórico L60 conservado, PARTIALLY_REFUNDED y reintegro L30.
+
+Retroceder al API anterior solo para lectura del pedido/checkout y conservar las filas del candidato; comprobar que no entrega la vista nueva de posventa al usuario (no certificar reversión funcional del flujo de reembolso). Retornar al candidato y verificar misma constancia e inventario. Una reversión en producción debe bloquear operaciones de posventa nuevas hasta la recuperación hacia adelante; no modificar datos históricos ni deshacer reembolsos. El ensayo no es respaldo/restore de datos reales ni autorización de despliegue.
+
+## Evidencia local, 23 dic. 2026
+64 comprobaciones aprobadas — 15 semilla, 29 candidato, 10 lectura con API anterior, 10 recuperación hacia adelante — PostgreSQL 18.7, Bun 1.5.0. API desplegado 3651a13b, panel 7ad73d69 y storefront d0fe92c6; candidato base 28c7d910. Los servidores HTTP anteriores conservaron consulta de orden y pago L60 con candidato. Recuperar API anterior salvó la lectura del total, estado PARTIALLY_REFUNDED, filas de devolución y constancia; la URL pública nueva respondió 405 (sin vista de constancia). Volver al candidato recuperó la vista de L30 registrado. No realizar una reversión de software tras iniciar posventa sin comunicar la limitación y preparar recuperación hacia adelante. Cero datos reales.
+
+El flujo de CI incluye ahora push a main, review y PR para que la comprobación pueda ejecutarse sobre el commit de publicación. Esto no habilita Wait for CI ni ordena despliegues en Railway; ambos entornos siguen main y requieren un plan de corte autorizado antes de fusionar.

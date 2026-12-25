@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: '1.5.0'
       - name: Pruebas unitarias Cross-Sell Engine
         run: bun test services/catalog-api/test/salesAlgorithm.test.ts
       - name: Unit tests for signed gateway adapter and disabled refunds

@@ -1,3 +1,4 @@
+import { workspaceScript } from "./workspace-script";
 import { catalogPhotoForm, photoBase64, photoPicker, photoScript } from "./catalog-photo-form";
 import { integrationBaseline } from "./integration-matrix";
 import { renderWorkspaceFlowMap } from "./workspace-flow-map";
@@ -188,7 +189,7 @@ h1,h2,h3{font-family:Georgia,serif;font-weight:400}.eyebrow{font-size:10px;lette
 .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.metric,.panel{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
 .metric span{display:block;color:var(--muted);font-size:12px}.metric b{display:block;font:400 28px Georgia,serif;margin-top:8px}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0}.toolbar input,.toolbar select,input,select,textarea{border:1px solid #d8cfc2;border-radius:11px;padding:10px 11px;background:white;color:var(--ink)}
-.toolbar input{min-width:240px}.queue{display:grid;gap:10px}.item{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
+.phone-form.toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0}.phone-form label{min-width:0;font-size:14px;line-height:20px}.phone-form input:not([type=hidden]):not([type=checkbox]),.phone-form select{min-width:0;width:100%;font-size:16px;line-height:24px}.phone-form input[type=checkbox]{width:20px;min-width:20px;height:20px;margin:0}.phone-form button{justify-self:start;font-size:16px;line-height:24px;font-weight:600;padding:8px 12px}.toolbar input{min-width:240px}.queue{display:grid;gap:10px}.item{background:white;border:1px solid var(--line);border-radius:18px;padding:18px}
 .item-head{display:flex;justify-content:space-between;gap:18px}.pill{display:inline-flex;padding:5px 9px;border-radius:999px;background:#f1eadf;font-size:11px;font-weight:800}.pill.high{background:#fff0e7;color:#8f3d1c}
 .meta{font-size:12px;color:var(--muted);line-height:1.6}.message{padding:12px 0;line-height:1.6}.actions{display:grid;grid-template-columns:1fr 90px 1fr 1.4fr auto;gap:8px;align-items:end;border-top:1px solid #eee5d9;padding-top:14px;margin-top:10px}
 label{display:grid;gap:5px;font-size:11px;font-weight:800}textarea{min-height:70px;resize:vertical}
@@ -275,7 +276,7 @@ const priorityQueueStyles = `
 function shell(content:string,session:Session){
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MR עדולם · Workspace</title><style>${css}</style><style>${workflowStyles}${overviewStyles}${priorityQueueStyles}
 .ws-skip{position:absolute;left:12px;top:-80px;z-index:100;background:#fffdf9;color:#171513;padding:12px;border:2px solid #b7923b;border-radius:8px}.ws-skip:focus{top:8px}.ws-layout{display:grid;grid-template-columns:260px minmax(0,1fr);min-height:100vh}.ws-side{background:#171513;color:#f5eddd;padding:22px 16px;overflow-y:auto}.ws-brand{font-size:19px;font-weight:900;color:#e7cf89;padding:10px 12px 24px}.ws-brand small{display:block;color:#c4b9a6;font-size:11px;margin-top:5px;letter-spacing:.13em}.ws-group{margin:0 0 19px}.ws-group h2{font-size:10px;letter-spacing:.13em;color:#a99b85;margin:0 12px 8px}.ws-link{display:block;color:#eee4d5;text-decoration:none;border-radius:10px;padding:10px 12px;font-size:13px}.ws-link:hover,.ws-link:focus-visible,.ws-link[aria-current=page]{background:#493e2a;color:#f5d77d;outline-offset:2px}.ws-main{min-width:0}.ws-top{display:flex;align-items:center;gap:14px;justify-content:space-between;padding:14px 24px;background:#fffdf9;border-bottom:1px solid #e5dbcc}.ws-top form{margin:0}.ws-search{max-width:290px;width:100%;border:1px solid #d8cfc2;border-radius:10px;padding:10px}.ws-search-status{font-size:12px;color:#6c6255;min-width:0}.ws-menu{display:none}.ws-main .wrap{max-width:1400px;margin:auto;padding:24px}.ws-side[hidden]{display:none}.ws-link[hidden],.ws-group[hidden]{display:none!important}.ws-link:focus-visible,.ws-menu:focus-visible,.ws-search:focus-visible{outline:3px solid #b7923b;outline-offset:3px}@media(max-width:850px){.ws-layout{display:block}.ws-side{position:fixed;z-index:50;inset:0 auto 0 0;width:min(290px,86vw);box-shadow:10px 0 30px #0004}.ws-side:not(.ws-open){display:none}.ws-menu{display:inline-flex}.ws-main .wrap{padding:16px}.ws-top{padding:12px}.ws-search{max-width:180px}}@media(prefers-reduced-motion:reduce){.ws-link{transition:none}}
-</style></head><body><div class="ws-layout"><aside class="ws-side" id="ws-side" aria-label="Navegación principal"><div class="ws-brand">MR עדולם<small>CONTROL CENTER · WORKSPACE</small></div><nav id="ws-nav"><section class="ws-group"><h2>GENERAL</h2><a href="/" class="ws-link" data-route="/">Inicio</a><a href="/workspace" class="ws-link" data-route="/workspace">Mapa operativo</a><a href="/work-queue" class="ws-link" data-route="/work-queue">Bandejas de trabajo</a><a href="/health-desk" class="ws-link" data-route="/health-desk">Health Desk</a><a href="/integration-matrix" class="ws-link" data-route="/integration-matrix">Integraciones</a></section><section class="ws-group"><h2>COMERCIO</h2><a href="/orders" class="ws-link" data-route="/orders">Pedidos</a><a href="/customers" class="ws-link" data-route="/customers">Clientes</a><a href="/catalog" class="ws-link" data-route="/catalog">Catálogo</a><a href="/credit" class="ws-link" data-route="/credit">Crédito</a><a href="/returns" class="ws-link" data-route="/returns">Devoluciones</a></section><section class="ws-group"><h2>OPERACIONES</h2><a href="/inventory-adjustments" class="ws-link" data-route="/inventory-adjustments">Inventario</a><a href="/purchases" class="ws-link" data-route="/purchases">Compras</a><a href="/fulfillment" class="ws-link" data-route="/fulfillment">Entregas</a><a href="/traceability" class="ws-link" data-route="/traceability">Trazabilidad</a><a href="/quality-control" class="ws-link" data-route="/quality-control">Calidad</a></section><section class="ws-group"><h2>PROVEEDORES Y PRODUCCIÓN</h2><a href="/suppliers" class="ws-link" data-route="/suppliers">Proveedores</a><a href="/manufacturers" class="ws-link" data-route="/manufacturers">Fabricantes</a><a href="/product-specifications" class="ws-link" data-route="/product-specifications">Especificaciones</a><a href="/production" class="ws-link" data-route="/production">Producción</a><a href="/landed-cost" class="ws-link" data-route="/landed-cost">Costeo</a><a href="/vendor-review" class="ws-link" data-route="/vendor-review">Revisión</a><a href="/sourcing" class="ws-link" data-route="/sourcing">Sourcing</a><a href="/supplier-evaluations" class="ws-link" data-route="/supplier-evaluations">Evaluaciones</a></section><section class="ws-group"><h2>INTELIGENCIA</h2><a href="/product-intelligence" class="ws-link" data-route="/product-intelligence">Inteligencia</a><a href="/assortment-decisions" class="ws-link" data-route="/assortment-decisions">Decisiones</a><a href="/economic-readiness" class="ws-link" data-route="/economic-readiness">Políticas</a></section></nav></aside><div class="ws-main"><div class="ws-top"><a class="ws-skip" href="#main-content">Saltar al contenido</a><button class="ws-menu" type="button" aria-controls="ws-side" aria-expanded="false" onclick="const side=document.getElementById('ws-side');side.classList.toggle('ws-open');this.setAttribute('aria-expanded',String(side.classList.contains('ws-open')))">☰ Menú</button><input class="ws-search" type="search" placeholder="Buscar módulo…" aria-label="Buscar módulo" aria-controls="ws-nav" oninput="const q=this.value.trim().toLocaleLowerCase();let count=0;document.querySelectorAll('.ws-link').forEach(a=>{a.hidden=!a.textContent.toLocaleLowerCase().includes(q);if(!a.hidden)count++});document.querySelectorAll('.ws-group').forEach(g=>g.hidden=![...g.querySelectorAll('.ws-link')].some(a=>!a.hidden));document.getElementById('ws-search-status').textContent=q?(count?count+' módulos encontrados':'No se encontraron módulos'):'';if(q&&innerWidth<=850){document.getElementById('ws-side').classList.add('ws-open');document.querySelector('.ws-menu').setAttribute('aria-expanded','true')}"><span id="ws-search-status" role="status" aria-live="polite" class="ws-search-status"></span><span class="user">${esc(session.actor)}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button class="ghost">Salir</button></form></div><main class="wrap" id="main-content">${content}</main></div></div><script>document.querySelectorAll('.ws-link').forEach(a=>{if(a.getAttribute('href')===location.pathname)a.setAttribute('aria-current','page')});document.addEventListener('keydown',e=>{if(e.key==='Escape'){const side=document.getElementById('ws-side');side?.classList.remove('ws-open');document.querySelector('.ws-menu')?.setAttribute('aria-expanded','false')}});</script></body></html>`;
+</style></head><body><div class="ws-layout"><aside class="ws-side" id="ws-side" aria-label="Navegación principal"><div class="ws-brand">MR עדולם<small>CONTROL CENTER · WORKSPACE</small></div><nav id="ws-nav"><section class="ws-group"><h2>GENERAL</h2><a href="/" class="ws-link" data-route="/">Inicio</a><a href="/workspace" class="ws-link" data-route="/workspace">Mapa operativo</a><a href="/work-queue" class="ws-link" data-route="/work-queue">Bandejas de trabajo</a><a href="/health-desk" class="ws-link" data-route="/health-desk">Health Desk</a><a href="/integration-matrix" class="ws-link" data-route="/integration-matrix">Integraciones</a></section><section class="ws-group"><h2>COMERCIO</h2><a href="/orders" class="ws-link" data-route="/orders">Pedidos</a>${cancelReviewLink(session)?'<a href="/cancellation-reviews" class="ws-link" data-route="/cancellation-reviews">Revisión de cancelaciones</a>':""}${webCashLink(session)?'<a href="/payments/web-pickup" class="ws-link" data-route="/payments/web-pickup">Cobros de retiro web</a>':""}<a href="/customers" class="ws-link" data-route="/customers">Clientes</a><a href="/catalog" class="ws-link" data-route="/catalog">Catálogo</a><a href="/credit" class="ws-link" data-route="/credit">Crédito</a><a href="/returns" class="ws-link" data-route="/returns">Devoluciones</a>${cashLogLink(session)?'<a href="/reports/cash-log" class="ws-link" data-route="/reports/cash-log">Consulta de caja</a>':""}</section><section class="ws-group"><h2>OPERACIONES</h2><a href="/inventory-adjustments" class="ws-link" data-route="/inventory-adjustments">Inventario</a><a href="/purchases" class="ws-link" data-route="/purchases">Compras</a><a href="/fulfillment" class="ws-link" data-route="/fulfillment">Entregas</a><a href="/traceability" class="ws-link" data-route="/traceability">Trazabilidad</a><a href="/quality-control" class="ws-link" data-route="/quality-control">Calidad</a></section><section class="ws-group"><h2>PROVEEDORES Y PRODUCCIÓN</h2><a href="/suppliers" class="ws-link" data-route="/suppliers">Proveedores</a><a href="/manufacturers" class="ws-link" data-route="/manufacturers">Fabricantes</a><a href="/product-specifications" class="ws-link" data-route="/product-specifications">Especificaciones</a><a href="/production" class="ws-link" data-route="/production">Producción</a><a href="/landed-cost" class="ws-link" data-route="/landed-cost">Costeo</a><a href="/vendor-review" class="ws-link" data-route="/vendor-review">Revisión</a><a href="/sourcing" class="ws-link" data-route="/sourcing">Sourcing</a><a href="/supplier-evaluations" class="ws-link" data-route="/supplier-evaluations">Evaluaciones</a></section><section class="ws-group"><h2>INTELIGENCIA</h2><a href="/product-intelligence" class="ws-link" data-route="/product-intelligence">Inteligencia</a><a href="/assortment-decisions" class="ws-link" data-route="/assortment-decisions">Decisiones</a><a href="/economic-readiness" class="ws-link" data-route="/economic-readiness">Políticas</a></section></nav></aside><div class="ws-main"><div class="ws-top"><a class="ws-skip" href="#main-content">Saltar al contenido</a><button class="ws-menu" type="button" aria-controls="ws-side" aria-expanded="false"">☰ Menú</button><input class="ws-search" type="search" placeholder="Buscar módulo…" aria-label="Buscar módulo" aria-controls="ws-nav""><span id="ws-search-status" role="status" aria-live="polite" class="ws-search-status"></span><span class="user">${esc(session.actor)}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button class="ghost">Salir</button></form></div><main class="wrap" id="main-content">${content}</main></div></div><script src="/assets/workspace.js" defer></script></body></html>`;
 }
 
 function loginPage(message=""){
@@ -470,7 +471,13 @@ function opsNotice(url:URL){
     created:"Creado correctamente.",
     updated:"Actualizado correctamente.",
     action:"Acción completada.",
-    error:"No se pudo completar la acción."
+    error:"No se pudo completar la acción.",
+    cancellation_review:"Este pedido tiene gestión de pago asociada. Requiere revisión financiera antes de cancelar; no se ha registrado ningún reembolso.",
+    fulfillment_required:"Gestiona el avance de este pedido en Entregas.",
+    pickup_payment_required:"Confirma el pago completo del retiro antes de entregar la pieza.",
+    pickup_dispatch_not_allowed:"El retiro en tienda no requiere despacho.",
+    order_payment_required:"Confirma el pago completo antes de completar el pedido.",
+    cancellation_review_active:"Hay una solicitud de cancelación activa. No avances preparación ni entrega."
   };
   return messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 }
@@ -480,9 +487,151 @@ function hnlMinor(value:unknown,currency="HNL"){
   return (currency==="HNL"?"L ":currency+" ")+amount.toLocaleString("es-HN",{minimumFractionDigits:2,maximumFractionDigits:2});
 }
 
+function cashLogLink(session:Session){
+  const permissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
+  return permissions.includes("reports.read")&&permissions.includes("payments.read")?'<p><a href="/reports/cash-log">Consulta de caja</a></p>':"";
+}
+function exactHnl(minor:unknown){
+  if(!/^-?\d+$/.test(String(minor)))return "Por verificar";
+  const n=BigInt(String(minor)),abs=n<0n?-n:n;
+  return (n<0n?"−":"")+"L "+(abs/100n).toLocaleString("es-HN")+"."+(abs%100n).toString().padStart(2,"0");
+}
+async function cashLogPage(url:URL,session:Session){
+  const loc=url.searchParams.get("locationId"),date=url.searchParams.get("date");
+  const query=new URLSearchParams();
+  if(loc!==null)query.set("locationId",loc);
+  if(date!==null)query.set("date",date);
+  const r=await api("/v1/internal/reports/cash-log?"+query.toString(),{cookieHeader:session.cookieHeader});
+  const title='<div class="eyebrow">Finanzas · Consulta</div><h1>Movimientos de caja</h1>';
+  if(!r.response?.ok)return shell(title+'<section class="panel"><p>Consulta no disponible para esa ubicación o fecha.</p><a href="/reports/cash-log">Volver a seleccionar</a></section>',session);
+  const locations:any[]=r.body.locations||[],d=r.body.report;
+  const options=locations.map(l=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(loc)?'selected':'')+'>'+esc(l.name)+(l.active?"":" (inactiva)")+'</option>').join("");
+  const form='<form class="toolbar phone-form" method="get" action="/reports/cash-log"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><label>Fecha de registro (Honduras)<input type="date" name="date" value="'+esc(r.body.date)+'" max="'+esc(r.body.today)+'" min="2000-01-01" required></label><button>Consultar movimientos</button></form>';
+  if(!d)return shell(title+'<section class="panel">'+form+'</section><p>Elige ubicación y día de registro para consultar. Sin modificaciones de caja.</p>',session);
+  const labels:Record<string,string>={CASH_RECEIVED:"Efectivo registrado",CASH_REFUND:"Reembolso registrado",LEGACY_REVIEW:"Pago histórico por revisar"};
+  const reviews:any[]=Array.isArray(r.body.reviews)?r.body.reviews:[];
+  const latest=reviews[0];
+  const reviewHistory=reviews.map(x=>'<article class="item"><h3>Constancia #'+esc(x.id)+' · '+(x.reviewRequired?"Requiere revisión":"Coincidencia aritmética")+'</h3><p>Referencia esperada: '+esc(exactHnl(x.expectedMinor))+' · Final contado: '+esc(exactHnl(x.countedMinor))+' · Diferencia: '+esc(exactHnl(x.differenceMinor))+'</p><p>Inicial: '+esc(exactHnl(x.openingMinor))+' · Otros movimientos declarados: '+esc(exactHnl(x.otherMinor))+'</p><p>Entradas de referencia: '+esc(exactHnl(x.report?.received_minor))+' · Reembolsos de referencia: '+esc(exactHnl(x.report?.refunded_minor))+'</p><p class="meta">Operador #'+esc(x.staffUserId)+' · '+esc(new Date(x.recordedAt).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+(x.previousId?' · Revisión de #'+esc(x.previousId):'')+'</p>'+(x.note?'<p>Nota: '+esc(x.note)+'</p>':'')+'</article>').join("");
+  const hidden=Object.entries({csrf:session.csrf,key:crypto.randomUUID(),locationId:r.body.locationId,date:r.body.date,reportDigest:r.body.reportDigest,previousId:latest?.id||""}).map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+esc(v)+'">').join("");
+  const reviewForm=r.body.canRecordReview?'<section class="panel"><h2>Registrar revisión de arqueo</h2><p>Referencia esperada = efectivo inicial + diferencia documentada del día + otros movimientos declarados. Indica efectivo contado real, no ingresos previstos. La diferencia se calcula al guardar; no cambia el saldo ni cierra caja.</p><form class="toolbar phone-form" method="post" action="/reports/cash-log/reviews">'+hidden+'<label>Efectivo inicial contado (L)<input name="opening" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2})?"></label><label>Efectivo final contado (L)<input name="counted" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2})?"></label><label>Otros movimientos netos declarados (L)<input name="other" inputmode="decimal" value="0.00" required pattern="-?[0-9]+([.,][0-9]{1,2})?"></label><p>Positivo si hubo entrada, negativo si hubo salida; 0 si no hubo otros movimientos. No se crean cargos.</p><label>Nota de revisión (obligatoria si hay diferencias, incidencias u otra revisión; sin datos personales)<textarea name="note" maxlength="240"></textarea></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que los conteos corresponden a la ubicación y fecha seleccionadas.</label><button>Guardar constancia de revisión</button></form></section>':'<p>Tu sesión permite consultar, no registrar el arqueo.</p>';
+  const reviewPanel='<section class="panel"><h2>Constancias de revisión</h2><p>La coincidencia numérica no demuestra un cierre físico o fiscal.</p>'+(latest&&latest.reportDigest!==r.body.reportDigest?'<p role="status">Los registros o pendientes cambiaron desde la última revisión. Es necesario cotejarlos de nuevo.</p>':'')+(reviewHistory||'<p>No hay constancias para esta fecha.</p>')+'</section>'+reviewForm;
+  const rows=(Array.isArray(d.records)?d.records:[]).map((x:any)=>'<article class="item"><h3>'+esc(labels[x.kind]||x.kind)+' · '+esc(exactHnl(x.amountMinor))+'</h3><p>'+esc(x.reference)+' · '+esc(x.channel)+'</p><p class="meta">Registro: '+esc(new Date(x.registeredAt).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+(x.disbursedOn?' · Devolución informada: '+esc(x.disbursedOn):'')+'</p></article>').join("");
+  const metrics='<section class="grid" aria-label="Movimientos del día"><div class="metric"><span>Entradas con constancia</span><b>'+esc(exactHnl(d.received_minor))+'</b><p>'+esc(d.received_count)+' registros</p></div><div class="metric"><span>Reembolsos con constancia</span><b>'+esc(exactHnl(d.refunded_minor))+'</b><p>'+esc(d.refund_count)+' registros</p></div><div class="metric"><span>Diferencia documentada</span><b>'+esc(exactHnl(d.net_minor))+'</b><p>No es saldo de caja física</p></div><div class="metric"><span>Histórico por revisar</span><b>'+esc(exactHnl(d.review_minor))+'</b><p>'+esc(d.review_count)+' registros excluidos de entradas</p></div></section>';
+  const pending='<section class="panel"><h2>Pendientes actuales (no históricos)</h2><p>Efectivo pendiente registrado: '+esc(exactHnl(d.pending_minor))+' · '+esc(d.pending_count)+' pagos. No constituye dinero recibido.</p><p>Devoluciones físicas sin constancia de reintegro: '+esc(d.unresolved_returns_count)+'</p><p>Pagos en estado cobrado sin evento PAID: '+esc(d.missing_paid_history_count)+'</p></section>';
+  return shell(title+'<p>Consulta operativa en lempiras. Registros de Honduras, no utilidad, facturación fiscal ni saldo físico de la caja. Solo se suman entradas con constancia explícita; los pagos históricos no verificados se separan.</p><section class="panel">'+form+'</section>'+metrics+'<p>Reembolsos registrados este día cuya fecha declarada de entrega fue otra: '+esc(d.refund_other_day_count)+'.</p>'+pending+reviewPanel+'<h2>Últimos 50 movimientos del día</h2><p>Total de registros: '+esc(d.record_count)+'. Los totales incluyen todos los registros elegibles.</p><section class="queue">'+(rows||'<div class="panel">No hay movimientos registrados para este día.</div>')+'</section>',session);
+}
+
+function cancelReviewLink(session:Session){
+ const permissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
+ return ["orders.read","orders.cancel","payments.read"].every(p=>permissions.includes(p))?'<p><a href="/cancellation-reviews">Revisión de cancelaciones</a></p>':"";
+}
+function webCashLink(session:Session){
+ const permissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
+ return permissions.includes("orders.read")&&permissions.includes("payments.read")?'<p><a href="/payments/web-pickup">Cobros de retiro web</a></p>':"";
+}
+function phoneLink(session:Session){
+  const permissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
+  return permissions.includes("orders.create")&&permissions.includes("orders.read")
+    ? '<p><a href="/orders/phone">Registrar pedido por teléfono</a></p>' : "";
+}
+
+function phoneFields(d:any,session:Session){
+  return Object.entries({csrf:session.csrf,key:d.key,locationId:d.locationId,variantId:d.variantId,expectedPriceMinor:d.expectedPriceMinor,quantity:d.quantity,name:d.name,phone:d.phone})
+    .map(([k,v])=>'<input type="hidden" name="'+k+'" value="'+esc(v)+'">').join("");
+}
+
+function phoneDraft(fd:FormData){
+  const d={key:String(fd.get("key")||""),locationId:Number(fd.get("locationId")),variantId:Number(fd.get("variantId")),expectedPriceMinor:Number(fd.get("expectedPriceMinor")),quantity:Number(fd.get("quantity")),name:String(fd.get("name")||"").trim(),phone:String(fd.get("phone")||"").trim()};
+  return /^[0-9a-f-]{36}$/i.test(d.key)&&[d.locationId,d.variantId,d.expectedPriceMinor,d.quantity].every(Number.isSafeInteger)&&d.locationId>0&&d.variantId>0&&d.expectedPriceMinor>=0&&Number.isSafeInteger(d.expectedPriceMinor*d.quantity)&&d.quantity>=1&&d.quantity<=99&&d.name.length>0&&d.name.length<=120&&d.phone.length>0&&d.phone.length<=80 ? d : null;
+}
+
+const phoneHeading='<div class="eyebrow">Pedidos · Teléfono</div><h1>Registrar pedido telefónico</h1>';
+async function phonePage(url:URL,session:Session){
+  const locationId=Number(url.searchParams.get("locationId")||0);
+  const q=(url.searchParams.get("q")||"").slice(0,100);
+  const path="/v1/internal/orders/phone-options"+(locationId>0?"?locationId="+locationId+"&q="+encodeURIComponent(q):"");
+  const r=await api(path,{cookieHeader:session.cookieHeader});
+  if(!r.response?.ok)return shell(phoneHeading+'<div class="panel">No hay acceso a esta ubicación o el servicio no está disponible. <a href="/orders/phone">Volver</a></div>',session);
+  const locations:any[]=r.body.locations||[], variants:any[]=r.body.variants||[], recent:any[]=r.body.recent||[];
+  const options=locations.map(l=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===locationId?'selected':'')+'>'+esc(l.name)+'</option>').join("");
+  const find='<form method="get" action="/orders/phone" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><label>Nombre o SKU<input name="q" value="'+esc(q)+'" maxlength="100"></label><button>Consultar disponibilidad</button></form>';
+  const choices=variants.map(v=>'<option value="'+Number(v.id)+':'+Number(v.price_minor)+'">'+esc([v.name,v.sku,v.size,v.color,hnlMinor(v.price_minor),v.available+' disponibles'].filter(x=>x!=null&&x!=="").join(" · "))+'</option>').join("");
+  const form=locationId>0?(choices?'<section class="panel"><h2>Datos del pedido</h2><p>Una variante por pedido en este piloto. La disponibilidad se verifica nuevamente al reservar.</p><form method="post" action="/orders/phone/review" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+locationId+'"><input type="hidden" name="q" value="'+esc(q)+'"><label>Variante exacta<select name="variant" required><option value="">Elige una variante</option>'+choices+'</select></label><label>Cantidad<input name="quantity" type="number" min="1" max="99" value="1" required></label><label>Nombre del cliente<input name="name" maxlength="120" required></label><label>Teléfono<input name="phone" type="tel" maxlength="80" required></label><button>Revisar pedido</button></form></section>':'<section class="panel">No hay variantes disponibles para esta búsqueda. Prueba otro nombre o SKU.</section>'):'';
+  const history=locationId>0?'<section class="panel"><h2>Últimos pedidos telefónicos de esta ubicación</h2><p>Si una confirmación se interrumpió, comprueba aquí antes de iniciar otro pedido.</p>'+ (recent.length?recent.map(o=>'<p><a href="/orders/phone/receipt/'+Number(o.id)+'">'+esc(o.order_number)+'</a> · '+esc(o.status)+' · '+esc(hnlMinor(o.grand_total_minor,o.currency))+'</p>').join(""):'<p>No hay pedidos telefónicos registrados.</p>')+'</section>':'';
+  const ready=Array.isArray(r.body.readyPickupPending)?r.body.readyPickupPending:null;
+  const readyTotal=Number(r.body.readyPickupPendingTotal||0);
+  const readyPanel=locationId>0&&ready?'<section class="panel"><h2>Retiros listos sin efectivo registrado</h2><p>Revisa los acuerdos pendientes con los clientes. Estas reservas no vencen automáticamente; no implican que haya pasado un plazo. Si el cliente no retirará la prenda, gestiona la cancelación con el responsable autorizado.</p><p>Mostrando '+ready.length+' de '+esc(readyTotal)+' · actualización más antigua primero.</p>'+
+    (ready.length?ready.map((o:any)=>'<p><a href="/orders/phone/receipt/'+Number(o.id)+'">'+esc(o.order_number)+'</a> · '+esc(new Date(o.pickup_updated_at).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+' (Honduras)</p>').join(""):'<p>No hay retiros listos con efectivo pendiente en esta ubicación.</p>')+'</section>':"";
+  return shell(phoneHeading+'<p>Consulta existencias y registra una reserva. No se realiza ningún cobro ni se confirma una entrega.</p><section class="panel">'+find+'</section>'+form+readyPanel+history,session);
+}
+
+async function reviewPhone(fd:FormData,session:Session){
+  const [variant,price]=String(fd.get("variant")||"").split(":");
+  fd.set("variantId",variant||"");fd.set("expectedPriceMinor",price||"");fd.set("key",crypto.randomUUID());
+  const d=phoneDraft(fd);
+  if(!d)return html(shell(phoneHeading+'<p>Datos incompletos o cantidad inválida. <a href="/orders/phone">Volver</a></p>',session),400);
+  const r=await api("/v1/internal/orders/phone-options?locationId="+d.locationId+"&q="+encodeURIComponent(String(fd.get("q")||"").slice(0,100)),{cookieHeader:session.cookieHeader});
+  const v=r.response?.ok&&r.body.variants?.find((v:any)=>Number(v.id)===d.variantId&&Number(v.price_minor)===d.expectedPriceMinor);
+  const loc=r.response?.ok&&r.body.locations?.find((l:any)=>Number(l.id)===d.locationId);
+  if(!v||!loc||Number(v.available)<d.quantity)return html(shell(phoneHeading+'<p>El precio o la disponibilidad cambió. <a href="/orders/phone?locationId='+d.locationId+'">Consultar otra vez</a></p>',session),409);
+  return html(shell(phoneHeading+'<section class="panel"><h2>Revisar antes de reservar</h2><p>'+esc(loc.name)+'</p><p>'+esc([v.name,v.sku,v.size,v.color].filter(Boolean).join(" · "))+'</p><p>'+esc(d.name)+' · '+esc(d.phone)+'</p><p>'+d.quantity+' × '+esc(hnlMinor(d.expectedPriceMinor))+'</p><h3>Subtotal de productos: '+esc(hnlMinor(d.expectedPriceMinor*d.quantity))+'</h3><p>Reserva temporal, pendiente de confirmación. Sin cobro, factura o entrega registrada.</p><form method="post" action="/orders/phone/confirm">'+phoneFields(d,session)+'<button>Confirmar reserva telefónica</button></form><p><a href="/orders/phone?locationId='+d.locationId+'">Volver sin reservar</a></p></section>',session));
+}
+
+async function phonePickupPanel(id:number,session:Session){
+  const r=await api("/v1/internal/orders/phone/"+id+"/pickup-cash",{cookieHeader:session.cookieHeader});
+  if(!r.response?.ok)return {html:"",managed:false};
+  const d=r.body,actions=new Set(d.actions||[]);
+  if(!d.managed&&!actions.has("CONFIGURE"))return {html:"",managed:false};
+  const action="/orders/phone/receipt/"+id+"/pickup-cash";
+  const form=(code:string,label:string,notice:string,extra="")=>actions.has(code)
+    ? '<form method="post" action="'+action+'" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="action" value="'+code+'">'+extra+'<label><input type="checkbox" name="confirmed" value="yes" required> '+esc(notice)+'</label><button>'+esc(label)+'</button></form>':"";
+  if(!d.managed)return {managed:false,html:'<section class="panel"><h2>Retiro en tienda y efectivo</h2><p>Se abrirá la preparación y se registrará el pago pendiente, sin realizar ningún cobro. Confirma la ubicación y el acuerdo con el cliente antes de continuar.</p>'+form("CONFIGURE","Configurar retiro y efectivo","El cliente acordó retirar en esta ubicación y pagar en efectivo.")+'</section>'};
+  const pickupLabels:Record<string,string>={PENDING:"Por preparar",PREPARING:"En preparación",READY:"Listo para retirar",DELIVERED:"Retiro registrado",CANCELLED:"Cancelado"};
+  const payLabels:Record<string,string>={PENDING:"Pendiente de recibir efectivo",PAID:"Efectivo registrado",CANCELLED:"Cancelado",REFUNDED:"Reembolsado",PARTIALLY_REFUNDED:"Reembolso parcial"};
+  const payment=d.payment?'<p>Pago: '+esc(payLabels[d.payment.status]||d.payment.status)+' · '+esc(hnlMinor(d.payment.amountMinor,d.payment.currency))+'</p>'+(d.payment.reference?'<p>Referencia: '+esc(d.payment.reference)+'</p>':''):'<p>El estado financiero requiere permiso de lectura.</p>';
+  const payFields='<label>Importe recibido en lempiras<input name="amount" inputmode="decimal" required pattern="[0-9]+([.,][0-9]{1,2})?" placeholder="'+esc((Number(d.payment?.amountMinor||0)/100).toFixed(2))+'"></label><label>Referencia de constancia<input name="reference" maxlength="160" required></label>';
+  const readyHelp=d.pickup.status==="READY"&&d.payment?.status==="PENDING"
+    ? '<p><strong>Prenda apartada sin efectivo registrado.</strong> La reserva no vence automáticamente. Revisa el acuerdo con el cliente. '+(actions.has("CANCEL")?'Si confirma que no retirará, puedes cancelar con motivo y devolver la prenda a disponibilidad.':'Si no retirará, solicita revisión al responsable autorizado para cancelar.')+'</p>'
+    : d.pickup.status==="READY"&&d.payment?.status==="PAID" ? '<p>El efectivo ya está registrado. Si el cliente no retira, remite a revisión; no canceles ni reembolses desde este flujo.</p>' : "";
+  return {managed:true,html:'<section class="panel"><h2>Retiro en tienda</h2><p>Preparación: '+esc(pickupLabels[d.pickup.status]||d.pickup.status)+' · Envío L 0.00</p>'+payment+readyHelp+(d.reservationReview?'<p>La reserva necesita revisión de inventario. No registres efectivo ni retires mercancía.</p>':'')+'<p>Estados separados. Registrar efectivo no emite factura ni confirma el retiro.</p>'+
+    form("PREPARING","Iniciar preparación","Confirmo que inicia la preparación de la prenda.")+
+    form("READY","Marcar listo para retirar","Verifiqué la prenda reservada y está lista.")+
+    form("PAY_CASH","Registrar efectivo recibido","Recibí físicamente el importe indicado.",payFields)+
+    form("COLLECT","Registrar retiro físico","Entregué la prenda al cliente y el pago está registrado.")+
+    form("CANCEL","Cancelar retiro y liberar reserva","El cliente no retirará la prenda y no se recibió efectivo.",'<label>Motivo<input name="reason" maxlength="240" required></label>')+'</section>'};
+}
+
+async function phoneReceipt(id:number,session:Session){
+  const r=await api("/v1/internal/orders/phone/"+id,{cookieHeader:session.cookieHeader});
+  const o=r.response?.ok&&r.body.order;
+  if(!o||o.channel!=="PHONE")return html(shell(phoneHeading+'<p>Pedido no disponible.</p>',session),404);
+  const lines=(o.items||[]).map((i:any)=>'<p>'+esc(i.productName)+' · '+esc(i.sku)+' · '+esc(i.quantity)+' × '+esc(hnlMinor(i.unitPriceMinor,i.currency))+'</p>').join("");
+  const expiry=(o.reservations||[]).filter((v:any)=>v.status==="ACTIVE").map((v:any)=>v.expiresAt).filter(Boolean).sort()[0];
+  const deadline=expiry?'<p>Vencimiento de reserva registrada: '+esc(new Date(expiry).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+' (Honduras).</p>':"";
+  const hidden='<input type="hidden" name="csrf" value="'+esc(session.csrf)+'">';
+  const action="/orders/phone/receipt/"+id+"/status";
+  const isExpired=Boolean(expiry&&new Date(expiry).getTime()<=Date.now());
+  const confirm=r.body.canConfirm&&!isExpired?'<section class="panel"><h2>Confirmar acuerdo con el cliente</h2><p>La reserva dejará de vencer automáticamente. No registra pago ni entrega.</p><form method="post" action="'+action+'" class="toolbar phone-form">'+hidden+'<input type="hidden" name="status" value="CONFIRMED"><label><input type="checkbox" name="confirmed" value="yes" required> El cliente confirmó el pedido.</label><button>Confirmar pedido</button></form></section>':"";
+  const cancel=r.body.canCancel?'<section class="panel"><h2>Cancelar reserva</h2><p>Devuelve las piezas al inventario disponible sin registrar devolución de dinero.</p><form method="post" action="'+action+'" class="toolbar phone-form">'+hidden+'<input type="hidden" name="status" value="CANCELLED"><label>Motivo<input name="reason" required maxlength="240"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que el pedido no se concretará.</label><button>Cancelar y liberar reserva</button></form></section>':"";
+  const state:Record<string,string>={PENDING_CONFIRMATION:"Pendiente de confirmación",CONFIRMED:"Cliente confirmó",CANCELLED:"Cancelado",PROCESSING:"En preparación",READY:"Listo",SHIPPED:"Enviado",DELIVERED:"Entregado",COMPLETED:"Completado"};
+  const pickup=await phonePickupPanel(id,session);
+  const help=pickup.managed?"<p>Preparación, efectivo y retiro se registran por separado.</p>":r.body.linkedWorkflow?'<p>Este pedido tiene gestión de pago o entrega asociada. Usa el flujo correspondiente; no se permiten acciones rápidas aquí.</p>':o.status==="CONFIRMED"?'<p>Reserva confirmada; no vence automáticamente. Pago y entrega no se registran aquí.</p>':isExpired?'<p>La reserva venció; no la confirmes. Actualiza para consultar el estado.</p>':o.cancellationReason==="reservation_expired"?'<p>La reserva venció y se liberó.</p>':"";
+  return html(shell(phoneHeading+'<section class="panel"><h2>Pedido '+esc(o.orderNumber)+'</h2><p>Estado: '+esc(state[o.status]||o.status)+' <span class="meta">'+esc(o.status)+'</span></p><p>Cliente: '+esc(o.customer?.name||"Sin nombre")+' · '+esc(o.customer?.phone||"Sin teléfono")+'</p>'+lines+'<h3>'+esc(hnlMinor(o.grandTotalMinor,o.currency))+'</h3>'+deadline+help+'<p>El resumen del pedido por sí solo no acredita pago ni entrega.</p><a href="/orders/phone?locationId='+Number(o.locationId)+'">Volver a pedidos telefónicos</a></section>'+confirm+cancel+pickup.html,session));
+}
+
+async function confirmPhone(fd:FormData,session:Session){
+  const d=phoneDraft(fd);
+  if(!d)return html(shell(phoneHeading+'<p>Datos inválidos.</p>',session),400);
+  const r=await api("/v1/internal/orders/phone",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:d.key,body:{locationId:d.locationId,expectedPriceMinor:d.expectedPriceMinor,items:[{variantId:d.variantId,quantity:d.quantity}],customer:{name:d.name,phone:d.phone}}});
+  if(r.response?.ok&&Number.isSafeInteger(r.body?.order?.id))return redirect("/orders/phone/receipt/"+r.body.order.id);
+  if(!r.response||r.response.status>=500||r.response.ok)return html(shell(phoneHeading+'<section class="panel"><h2>Resultado por confirmar</h2><p>No inicies otro pedido. Reintenta esta misma reserva con la misma referencia.</p><form method="post" action="/orders/phone/confirm">'+phoneFields(d,session)+'<button>Comprobar la misma reserva</button></form></section>',session),503);
+  const message:Record<string,string>={insufficient_stock:"Ya no hay cantidad suficiente.",variant_not_available:"La variante ya no está disponible.",price_changed:"El precio cambió. Confirma el precio actualizado antes de reservar.",idempotency_conflict:"La referencia ya se utilizó con otros datos. Comprueba los pedidos registrados antes de intentar otro."};
+  return html(shell(phoneHeading+'<p>'+esc(message[r.body?.error]||"No se pudo registrar la reserva.")+'</p><a href="/orders/phone?locationId='+d.locationId+'">Consultar pedidos y disponibilidad</a>',session),r.response.status);
+}
+
 async function ordersPage(url:URL,session:Session){
   const result=await api("/v1/internal/orders",{cookieHeader:session.cookieHeader});
-  if(result.response?.status===403)return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso orders.read.</p></div>',session);
+  if(result.response?.status===403)return shell('<div class="panel empty"><h2>Listado general no disponible para esta sesión</h2>'+phoneLink(session)+webCashLink(session)+cancelReviewLink(session)+cashLogLink(session)+'</div>',session);
   if(!result.response?.ok)return shell('<div class="panel empty"><h2>Pedidos no disponibles</h2></div>',session);
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const next:Record<string,string[]>={
@@ -496,13 +645,17 @@ async function ordersPage(url:URL,session:Session){
     CANCELLED:[]
   };
   const cards=rows.length?rows.map((r:any)=>{
-    const targets=next[String(r.status)]||[];
-    const form=targets.length
+    const targets=(next[String(r.status)]||[]).filter(x=>!r.cancellation_review_active&&(x!=="CANCELLED"||!r.cancellation_requires_review)
+      &&(!r.has_fulfillment||x==="CONFIRMED"||x==="CANCELLED"||(r.status==="DELIVERED"&&x==="COMPLETED")));
+    const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.id)+'">Gestionar retiro telefónico</a></p>':targets.length
       ?'<form method="post" action="/orders/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="240" placeholder="Opcional"></label><button>Actualizar</button></form>'
       :"";
-    return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+'</article>';
+    const cancellationHelp=r.cancellation_requires_review&&!r.managed_phone_pickup&&["PENDING_CONFIRMATION","CONFIRMED","PROCESSING","READY"].includes(r.status)?'<p>Cancelación con gestión de pago: requiere revisión financiera. No implica un reembolso.</p>':"";
+    const hold=r.cancellation_review_active?'<p><strong>Revisión de cancelación activa.</strong> No prepares ni entregues este pedido.</p>'+cancelReviewLink(session):"";
+    const deliveryHelp=r.has_fulfillment&&!r.managed_phone_pickup&&["CONFIRMED","PROCESSING","READY","SHIPPED"].includes(r.status)?'<p><a href="/fulfillment">Continuar en Entregas</a></p>':"";
+    return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+cancellationHelp+hold+deliveryHelp+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay pedidos.</div>';
-  return shell('<div class="eyebrow">Pedidos</div><h1>Ventas y estados de pedido</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+  return shell('<div class="eyebrow">Pedidos</div><h1>Ventas y estados de pedido</h1>'+phoneLink(session)+webCashLink(session)+cancelReviewLink(session)+cashLogLink(session)+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
 }
 
 async function customersPage(url:URL,session:Session){
@@ -1551,6 +1704,38 @@ async function purchasesPage(url:URL,session:Session){
   return shell('<div class="eyebrow">Compras</div><h1>Órdenes y recepción de mercadería</h1>'+opsNotice(url)+createForm+'<section class="queue">'+cards+'</section>',session);
 }
 
+async function cancellationReviewPage(url:URL,session:Session){
+ const heading='<div class="eyebrow">Posventa</div><h1>Revisión de cancelaciones</h1><p>La solicitud pausa la preparación y entrega. Iniciar revisión no cambia el pedido, el pago ni la reserva; no autoriza un reintegro.</p>';
+ const q=url.searchParams.get("locationId"),r=await api("/v1/internal/cancellation-reviews"+(q!==null?"?locationId="+encodeURIComponent(q):""),{cookieHeader:session.cookieHeader});
+ if(!r.response?.ok)return html(shell(heading+'<p>Consulta no disponible para tu sesión o ubicación.</p>',session),r.response?.status||503);
+ const locs=Array.isArray(r.body.locations)?r.body.locations:[],rows=Array.isArray(r.body.data)?r.body.data:[];
+ const options=locs.map((l:any)=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(r.body.locationId)?"selected":"")+'>'+esc(l.name)+'</option>').join("");
+ const labels:Record<string,string>={CHANGED_MIND:"Cambió de decisión",CANNOT_PICK_UP:"No puede retirar",DELIVERY_CHANGE:"Cambio de entrega",ORDER_ERROR:"Error en pedido",OTHER:"Otro motivo"};
+ const status:Record<string,string>={REQUESTED:"Pendiente de revisión",REVIEWING:"En revisión",WITHDRAWN:"Retirada por cliente",RESOLVED_UNPAID:"Cerrada sin cobro"};
+ const unpaidForm=(d:any)=>'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/resolve-unpaid" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><input type="hidden" name="amountMinor" value="'+Number(d.amountMinor)+'"><label>Referencia de verificación<input name="reference" minlength="3" maxlength="120" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Comprobé que no se recibió dinero, no se entregó la mercancía y revisé el importe '+esc(hnlMinor(d.amountMinor,d.currency))+'. Se liberará la reserva; no se registrará un reembolso.</label><button>Cerrar sin cobro</button></form>';
+ const cards=rows.map((d:any)=>'<article id="cancel-review-'+Number(d.id)+'" class="item"><h2>'+esc(d.orderNumber)+'</h2><p>'+esc(status[d.status]||d.status)+' · '+esc(labels[d.reasonCode]||"Otro motivo")+'</p><p>Importe del pedido: '+esc(hnlMinor(d.amountMinor,d.currency))+' · Pago: '+esc(d.paymentStatus||"Sin registro")+' · Entrega: '+esc(d.fulfillmentStatus||"Sin registro")+'</p>'+
+ (d.status==="REQUESTED"?'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/acknowledge" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><label><input type="checkbox" name="confirmed" value="yes" required> Revisaré el pago y el pedido; la pausa seguirá activa.</label><button>Iniciar revisión</button></form>':d.status==="REVIEWING"?'<p>Revisión registrada. Falta resolución autorizada; no cancelar, entregar ni reembolsar automáticamente.</p>'+(d.canResolveUnpaid?unpaidForm(d):""):d.status==="RESOLVED_UNPAID"?'<p>Pedido cancelado tras verificar ausencia de cobro. Reserva liberada; sin reembolso.</p>'+ (d.resolution?'<p>Constancia #'+Number(d.resolution.id)+' · Referencia: '+esc(d.resolution.reference)+'</p>':'<p>Constancia no disponible; consultar auditoría.</p>'):'<p>El cliente retiró la solicitud. Se reanudan los estados normales del pedido.</p>')+'</article>').join("");
+ return html(shell(heading+opsNotice(url)+'<form method="get" action="/cancellation-reviews" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar solicitudes</button></form><section class="queue">'+(cards||'<p>'+(q?"No hay solicitudes registradas.":"Selecciona una ubicación.")+'</p>')+'</section>',session));
+}
+
+async function webCashPage(url:URL,session:Session,id?:number){
+ const heading='<div class="eyebrow">Caja</div><h1>Cobros de retiro web</h1><p>Registra únicamente efectivo que ya recibiste. La constancia no cobra dinero, no emite factura ni entrega la prenda.</p>';
+ const apiPath="/v1/internal/web-pickup-cash"+(id===undefined?(url.searchParams.has("locationId")?"?locationId="+encodeURIComponent(url.searchParams.get("locationId")!):""):"/"+id);
+ const r=await api(apiPath,{cookieHeader:session.cookieHeader});
+ if(!r.response?.ok)return html(shell(heading+'<p>Esta consulta no está disponible para tu cuenta o ubicación.</p><a href="/payments/web-pickup">Volver a caja</a>',session),r.response?.status||503);
+ const card=(d:any)=>{
+  const base='<article id="web-cash-'+Number(d.id)+'" class="item"><h2>'+esc(d.orderNumber)+'</h2><p>Retiro: '+esc(d.pickupStatus==="READY"?"Listo para retirar":d.pickupStatus==="DELIVERED"?"Retiro registrado":d.pickupStatus)+' · Importe del pedido: <strong>'+esc(hnlMinor(d.expectedAmountMinor,d.currency))+'</strong></p>';
+  const receipt=d.receipt?'<p><strong>Efectivo registrado: '+esc(hnlMinor(d.receipt.amountMinor,d.receipt.currency))+'</strong></p><p>Constancia: '+esc(d.receipt.reference)+'</p><p>El retiro se registra por separado.</p>':"";
+  const form=d.canRecord?'<form method="post" action="/payments/web-pickup/'+Number(d.id)+'" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Importe recibido (L)<input name="amount" inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" required placeholder="'+esc((Number(d.expectedAmountMinor)/100).toFixed(2))+'"></label><label>Referencia de constancia de efectivo<input name="reference" required maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,79}" placeholder="Código único de recibo web"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que recibí físicamente este importe exacto en efectivo.</label><button>Registrar efectivo recibido</button></form>':"";
+  const notice=d.cancellationReviewActive?'<p>Revisión de cancelación activa. No registres efectivo ni entregues la prenda.</p>':d.needsReview?'<p>Requiere revisión de caja o inventario. No vuelvas a registrar el cobro.</p>':!receipt&&!form?'<p>Pago pendiente; esta sesión no puede registrarlo.</p>':"";
+  return base+receipt+notice+form+'<p><a href="/payments/web-pickup/'+Number(d.id)+'">Consultar constancia del pedido</a></p></article>';
+ };
+ if(id!==undefined)return html(shell(heading+'<p><a href="/payments/web-pickup?locationId='+Number(r.body.locationId)+'">Volver a cobros de la ubicación</a></p>'+card(r.body),session));
+ const locs=Array.isArray(r.body.locations)?r.body.locations:[],rows=Array.isArray(r.body.data)?r.body.data:[];
+ const options=locs.map((l:any)=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(r.body.locationId)?"selected":"")+'>'+esc(l.name)+'</option>').join("");
+ return html(shell(heading+'<form method="get" action="/payments/web-pickup" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar cobros</button></form><section class="queue">'+(rows.length?rows.map(card).join(""):'<p>'+ (r.body.locationId?"Sin retiros web en efectivo en esta ubicación.":"Selecciona la ubicación de caja.")+'</p>')+'</section>',session));
+}
+
 async function fulfillmentPage(url:URL,session:Session){
   const result=await api("/v1/internal/fulfillments",{cookieHeader:session.cookieHeader});
   if(result.response?.status===403)return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso fulfillment.read.</p></div>',session);
@@ -1566,9 +1751,13 @@ async function fulfillmentPage(url:URL,session:Session){
     RETURNING:["RETURNED"]
   };
   const cards=rows.length?rows.map((r:any)=>{
-    const targets=next[String(r.status)]||[];
-    const form=targets.length?'<form method="post" action="/fulfillment/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="300"></label><button>Actualizar</button></form>':"";
-    return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+'</article>';
+    const targets=(next[String(r.status)]||[]).filter(x=>!r.cancellation_review_active&&(x!=="CANCELLED"||!r.cancellation_requires_review)
+      &&(r.type!=="STORE_PICKUP"||(x!=="DISPATCHED"&&(x!=="DELIVERED"||r.pickup_payment_confirmed===true))));
+    const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.order_id)+'">Gestionar retiro telefónico</a></p>':targets.length?'<form method="post" action="/fulfillment/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="300"></label><button>Actualizar</button></form>':"";
+    const cancellationHelp=r.cancellation_requires_review&&!r.managed_phone_pickup&&["PENDING","PREPARING","READY"].includes(r.status)?'<p>Cancelación con gestión de pago: requiere revisión financiera. No implica un reembolso.</p>':"";
+    const hold=r.cancellation_review_active?'<p><strong>Revisión de cancelación activa.</strong> Preparación y entrega en pausa.</p>'+cancelReviewLink(session):"";
+    const paymentHelp=!r.cancellation_review_active&&r.type==="STORE_PICKUP"&&r.status==="READY"&&!r.managed_phone_pickup&&r.pickup_payment_confirmed!==true?'<p>Retiro pendiente de pago confirmado. Solicita la verificación al responsable de caja; no entregues todavía.</p>'+webCashLink(session):"";
+    return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+cancellationHelp+hold+paymentHelp+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay entregas.</div>';
   return shell('<div class="eyebrow">Entregas</div><h1>Preparación y despacho</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
 }
@@ -1578,48 +1767,72 @@ async function returnsPage(url:URL,session:Session){
   if(result.response?.status===403)return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso returns.read.</p></div>',session);
   if(!result.response?.ok)return shell('<div class="panel empty"><h2>Devoluciones no disponibles</h2></div>',session);
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
-  const cards=rows.length?rows.map((r:any)=>{
-    let actions="";
-    if(r.status==="REQUESTED")actions='<div class="toolbar"><form method="post" action="/returns/'+Number(r.id)+'/approve"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><button>Aprobar</button></form><form method="post" action="/returns/'+Number(r.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input name="reason" maxlength="500" placeholder="Motivo" required><button class="ghost">Rechazar</button></form></div>';
-    if(r.status==="INSPECTED")actions='<form method="post" action="/returns/'+Number(r.id)+'/complete"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><button>Completar</button></form>';
-    return '<article id="return-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.returnNumber)+'</h3><div class="meta">Pedido '+esc(r.orderNumber)+' · '+esc(r.requestedResolution)+' · '+esc(r.reasonCode)+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+actions+'</article>';
-  }).join(""):'<div class="panel empty">Todavía no hay devoluciones.</div>';
-  return shell('<div class="eyebrow">Devoluciones</div><h1>Cambios y devoluciones</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+  const cards=rows.length?rows.map((r:any)=>'<article id="return-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.returnNumber)+'</h3><div class="meta">Pedido '+esc(r.orderNumber)+'</div></div><span class="pill">'+esc(returnStateLabel(r.status))+'</span></div><p>'+esc(r.requestedResolution==='EXCHANGE'?exchangeStatus(r):returnResolutionLabel(r.requestedResolution))+' · '+esc(returnReasonLabel(r.reasonCode))+'</p><a class="wq-open" href="/returns/'+Number(r.id)+'">Revisar detalle</a></article>').join(""):'<div class="panel empty">Todavía no hay devoluciones.</div>';
+  return shell('<div class="eyebrow">Devoluciones</div><h1>Cambios y devoluciones</h1><p>Revisa cada artículo y motivo antes de decidir.</p>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+}
+const RETURN_STATE_ES:Record<string,string>={REQUESTED:"En revisión",APPROVED:"Aprobada",REJECTED:"No aprobada",RECEIVED:"Recibida físicamente",INSPECTED:"Inspeccionada",COMPLETED:"Gestión física finalizada",CANCELLED:"Cancelada"};
+const RETURN_RESOLUTION_ES:Record<string,string>={REFUND:"Reembolso solicitado",EXCHANGE:"Cambio solicitado",STORE_CREDIT:"Crédito solicitado",NONE:"Sin resolución económica"};
+const RETURN_REASON_ES:Record<string,string>={FIT:"Talla o ajuste",WRONG_ITEM:"Artículo incorrecto",DAMAGED:"Daño o defecto",NOT_AS_DESCRIBED:"No coincide con la descripción",OTHER:"Otro motivo"};
+const RETURN_DESTINATIONS:Record<string,string>={RESTOCK:"Apto para venta",DAMAGED:"Dañado",QUARANTINE:"Cuarentena / revisión",RETURN_TO_SUPPLIER:"Devolver a proveedor"};
+function returnStateLabel(x:any){return Object.hasOwn(RETURN_STATE_ES,x)?RETURN_STATE_ES[x]:String(x||"Por consultar")}
+function returnResolutionLabel(x:any){return Object.hasOwn(RETURN_RESOLUTION_ES,x)?RETURN_RESOLUTION_ES[x]:String(x||"Por consultar")}
+function returnReasonLabel(x:any){return Object.hasOwn(RETURN_REASON_ES,x)?RETURN_REASON_ES[x]:String(x||"Por consultar")}
+function exchangeStatus(r:any){
+ if(["REJECTED","CANCELLED"].includes(r.status))return "Solicitud cerrada sin sustitución registrada.";
+ if(r.resolutionStatus==="PENDING_HANDOFF")return "Cambio solicitado · disponibilidad por confirmar. Verifica SKU, talla y condición de una alternativa, y aceptación del cliente antes de otra operación. No hay sustitución, reserva ni cobro automático.";
+ return "Estado del cambio por verificar. Esta gestión no acredita una sustitución.";
+}
+
+const CASH_RECEIPT_REASONS:Record<string,string>={
+ cash_payment_missing:"No hay un pago vinculado.",return_not_ready:"La gestión física debe finalizar antes de la conciliación.",unsupported_payment:"La operación requiere otro flujo financiero.",payment_not_paid:"El cobro original aún no está confirmado.",payment_evidence_missing:"Falta constancia histórica del cobro confirmado.",allocation_review_required:"Los importes, impuestos, descuentos o envío necesitan revisión manual.",payment_reconciliation_required:"El historial de reintegros necesita conciliación.",refund_balance_exceeded:"El importe excede el saldo cobrado.",refund_quantity_exceeded:"La cantidad ya tiene un reintegro asociado."
+};
+async function returnCashPanel(session:Session,id:number,csrfHtml:string){
+ const result=await api("/v1/internal/returns/"+id+"/cash-receipt",{cookieHeader:session.cookieHeader});
+ if(!result.response?.ok)return '<div class="panel"><h2>Conciliación financiera</h2><p>No se pudo verificar la información financiera autorizada.</p></div>';
+ const r=result.body?.receipt,q=result.body?.quote;
+ if(r){
+  const summary=result.body?.paymentSummary;
+  return '<div class="panel"><h2>Constancia de reembolso en efectivo</h2><p><b>'+esc(hnlMinor(r.amountMinor,r.currency))+'</b> · Efectivo · Fecha de entrega informada: '+esc(r.disbursedOn)+'</p><p>Referencia del recibo: '+esc(r.receiptReference)+'</p>'+
+  (summary?'<p>Cobro original: '+esc(hnlMinor(summary.collectedMinor,summary.currency))+' · Total reintegrado: '+esc(hnlMinor(summary.refundedMinor,summary.currency))+' · Efectivo neto retenido: '+esc(hnlMinor(summary.retainedMinor,summary.currency))+'</p>':'<p>Saldo acumulado por verificar.</p>')+
+  '<p>El efectivo neto no es utilidad. Margen por calcular con costo histórico y gastos.</p><p>Constancia registrada. No se altera el inventario en esta operación.</p></div>';
+ }
+ if(!result.body?.eligible||!q)return '<div class="panel"><h2>Conciliación financiera pendiente</h2><p>'+esc(CASH_RECEIPT_REASONS[result.body?.reason]||"Se requiere revisión antes de registrar el reembolso.")+'</p></div>';
+ return '<div class="panel"><h2>Constancia de reembolso en efectivo</h2><p>Cobro original: '+esc(hnlMinor(q.collectedMinor,q.currency))+' · Reembolsos registrados: '+esc(hnlMinor(q.recordedMinor,q.currency))+'</p><p>Importe histórico a conciliar: <b>'+esc(hnlMinor(q.amountMinor,q.currency))+'</b></p><p>Esta acción no envía dinero ni aprueba una solicitud automáticamente. Registra solo el efectivo ya entregado al cliente por el operador autorizado.</p><form method="post" action="/returns/'+id+'/cash-receipt">'+csrfHtml+'<input type="hidden" name="amountMinor" value="'+Number(q.amountMinor)+'"><label>Referencia única del recibo (no datos bancarios)<input name="receiptReference" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,79}" required></label><label>Fecha efectiva de entrega del dinero (Honduras)<input name="disbursedOn" type="date" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que verifiqué el desembolso completo de '+esc(hnlMinor(q.amountMinor,q.currency))+' en efectivo y tengo el comprobante</label><button>Registrar constancia de reembolso</button></form></div>';
+}
+async function returnDetailPage(url:URL,session:Session,id:number){
+ const response=await api("/v1/internal/returns/"+id,{cookieHeader:session.cookieHeader});
+ const r=response.body?.returnCase;
+ if(!response.response?.ok||!r)return shell('<div class="panel"><h2>No se pudo consultar esta devolución</h2><a href="/returns">Volver a devoluciones</a></div>',session);
+ const permissions=new Set(Array.isArray(session.user?.permissions)?session.user.permissions:[]);
+ const hidden='<input type="hidden" name="csrf" value="'+esc(session.csrf)+'">';
+ const action=(kind:string)=>'/returns/'+id+'/'+kind;
+ const items=Array.isArray(r.items)?r.items:[];
+ const listing=items.map((i:any)=>'<article class="item"><h3>'+esc(i.productName)+'</h3><p>SKU '+esc(i.sku)+' · Solicitadas: '+esc(i.quantityRequested)+' · Recibidas: '+esc(i.quantityReceived)+'</p>'+((i.dispositions||[]).map((d:any)=>'<p>'+esc(RETURN_DESTINATIONS[d.disposition]||d.disposition)+' · '+esc(d.quantity)+'</p>').join(""))+'</article>').join("");
+ let controls="";
+ if(r.status==="REQUESTED"&&permissions.has("returns.approve")){
+  controls='<div class="panel"><h2>Decisión sobre la solicitud</h2><p>Aprobar permite coordinar la devolución. No registra reembolso ni reintegra inventario.</p><form method="post" action="'+action("approve")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> He revisado el artículo y el motivo</label><button>Aprobar solicitud</button></form><form method="post" action="'+action("reject")+'" class="toolbar">'+hidden+'<label>Motivo de rechazo<input name="reason" maxlength="500" required></label><button class="ghost">Rechazar solicitud</button></form></div>';
+ }
+ if(r.status==="APPROVED"&&permissions.has("returns.receive")){
+  controls='<div class="panel"><h2>Recepción física</h2><p>Registrar únicamente cuando todas las unidades solicitadas se hayan recibido en la ubicación original del pedido (referencia '+esc(r.orderLocationId)+'). Si falta alguna, no confirmar todavía.</p><form method="post" action="'+action("receive")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> Verifiqué personalmente todas las unidades y su ubicación</label><button>Registrar recepción completa</button></form></div>';
+ }
+ if(r.status==="RECEIVED"&&permissions.has("returns.inspect")){
+  const inputs=items.map((i:any)=>'<fieldset class="panel"><legend>'+esc(i.productName)+' · '+esc(i.sku)+' · '+esc(i.quantityReceived)+' recibidas</legend>'+Object.entries(RETURN_DESTINATIONS).map(([d,label])=>'<label>'+esc(label)+'<input type="number" min="0" max="'+Number(i.quantityReceived)+'" step="1" name="disp_'+Number(i.id)+'_'+d+'" value="0" required></label>').join("")+'<label>Nota de inspección (opcional)<input name="note_'+Number(i.id)+'" maxlength="500"></label></fieldset>').join("");
+  controls='<div class="panel"><h2>Inspección de mercancía</h2><p>Distribuye todas las unidades recibidas entre las cuatro condiciones. Solo las unidades aptas para venta regresarán al inventario disponible; no se debe seleccionar esa opción sin verificar su estado.</p><form method="post" action="'+action("inspect")+'">'+hidden+inputs+'<label><input type="checkbox" name="confirmed" value="yes" required> Inspeccioné físicamente las prendas y confirmé las cantidades</label><button>Registrar inspección</button></form></div>';
+ }
+ if(r.status==="INSPECTED"&&permissions.has("returns.approve"))controls='<div class="panel"><h2>Cierre físico</h2><p>Completar la gestión física no confirma un cambio ni registra un reembolso.</p><form method="post" action="'+action("complete")+'">'+hidden+'<label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que finalizó la gestión física</label><button>Completar gestión física</button></form></div>';
+ const finance=r.status==="COMPLETED"&&r.requestedResolution==="REFUND"&&permissions.has("payments.refund")?await returnCashPanel(session,id,hidden):"";
+ return shell('<a href="/returns">Volver a devoluciones</a><div class="eyebrow">Posventa</div><h1>'+esc(r.returnNumber)+'</h1>'+opsNotice(url)+'<div class="panel"><p><b>Pedido:</b> '+esc(r.orderNumber)+'</p><p><b>Estado:</b> '+esc(returnStateLabel(r.status))+'</p><p><b>Preferencia del cliente:</b> '+esc(returnResolutionLabel(r.requestedResolution))+'</p><p><b>Motivo:</b> '+esc(returnReasonLabel(r.reasonCode))+'</p><p><b>Nota:</b> '+esc(r.reasonNote||"Sin nota")+'</p><p><b>'+(r.requestedResolution==="EXCHANGE"?"Estado del cambio":"Resolución económica")+':</b> '+esc(r.requestedResolution==="EXCHANGE"?exchangeStatus(r):r.resolutionStatus==="PENDING_HANDOFF"?"Pendiente; no confirma reembolso":r.resolutionStatus==="RESOLVED"?"Registrada; verificar pago por separado":"No requerida")+'</p></div><h2>Artículos de la solicitud</h2>'+listing+controls+finance,session);
 }
 
 
 async function inventoryAdjustmentsPage(url:URL,session:Session){
-  const roles:any[]=Array.isArray(session.user?.roles)?session.user.roles:[];
-  const permissions=new Set(Array.isArray(session.user?.permissions)?session.user.permissions:[]);
-  const scopedLocationIds=roles
-    .filter((r:any)=>r?.scopeType==="LOCATION"&&Number(r?.locationId)>0)
-    .map((r:any)=>Number(r.locationId));
-  const hasGlobal=roles.some((r:any)=>r?.scopeType==="GLOBAL");
-
-  const [locationsResult,catalogResultApi]=await Promise.all([
-    api("/v1/internal/locations",{cookieHeader:session.cookieHeader}),
-    api("/v1/internal/catalog",{cookieHeader:session.cookieHeader})
-  ]);
-
-  if(locationsResult.response?.status===403||catalogResultApi.response?.status===403){
-    return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Faltan permisos de inventario/procurement para operar ajustes.</p></div>',session);
-  }
-  if(!locationsResult.response?.ok||!catalogResultApi.response?.ok){
-    return shell('<div class="panel empty"><h2>Ajustes no disponibles</h2><p>No se pudo consultar ubicaciones o catálogo.</p></div>',session);
-  }
-
-  const allLocations:any[]=Array.isArray(locationsResult.body?.data)?locationsResult.body.data:[];
-  const locations=hasGlobal?allLocations:allLocations.filter((l:any)=>scopedLocationIds.includes(Number(l.id)));
-  const requestedLocation=Number(url.searchParams.get("locationId")||0);
-  const selectedLocationId=
-    requestedLocation&&locations.some((l:any)=>Number(l.id)===requestedLocation)
-      ?requestedLocation
-      :Number(locations[0]?.id||0);
-
-  if(!selectedLocationId){
-    return shell('<div class="panel empty"><h2>Sin ubicación autorizada</h2><p>Tu usuario no tiene una ubicación operativa disponible para ajustes.</p></div>',session);
-  }
-
+  const requestedLocation=url.searchParams.get("locationId");
+  const options=await api("/v1/internal/inventory-adjustments/options"+(requestedLocation!==null?"?locationId="+encodeURIComponent(requestedLocation):""),{cookieHeader:session.cookieHeader});
+  if(options.response?.status===403)return shell('<div class="panel empty"><h2>Ubicación no autorizada o sin permisos</h2><a href="/inventory-adjustments">Elegir otra ubicación</a></div>',session);
+  if(!options.response?.ok)return shell('<div class="panel empty"><h2>Ajustes no disponibles</h2><p>No se pudieron consultar ubicaciones y variantes autorizadas.</p></div>',session);
+  const locations:any[]=options.body.locations||[];
+  const selectedLocationId=Number(options.body.locationId);
+  const variants:{id:number,label:string}[]=options.body.variants||[];
   const adjustmentsResult=await api(
     "/v1/internal/inventory-adjustments?locationId="+selectedLocationId,
     {cookieHeader:session.cookieHeader}
@@ -1628,22 +1841,17 @@ async function inventoryAdjustmentsPage(url:URL,session:Session){
     return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso inventory_adjustments.read para esta ubicación.</p></div>',session);
   }
 
+  if(!adjustmentsResult.response?.ok)return shell('<div class="panel empty"><h2>Ajustes no disponibles</h2><p>No se pudo consultar esta ubicación.</p></div>',session);
   const adjustments:any[]=Array.isArray(adjustmentsResult.body?.data)?adjustmentsResult.body.data:[];
-  const products:any[]=Array.isArray(catalogResultApi.body?.data)?catalogResultApi.body.data:[];
-  const variants=products.flatMap((p:any)=>
-    (Array.isArray(p.variants)?p.variants:[]).map((v:any)=>({
-      id:Number(v.id),
-      label:String(v.sku||("Variante "+v.id))+" · "+String(p.name||"Producto"),
-      available:Number(v.available||0)
-    }))
-  );
-
   const selectedVariantId=Number(url.searchParams.get("variantId")||0);
   const requestedDays=Number(url.searchParams.get("days")||90);
   const performanceDays=Number.isSafeInteger(requestedDays)&&requestedDays>=30&&requestedDays<=365?requestedDays:90;
   const n=url.searchParams.get("n")||"";
   const messages:any={
-    created:"Solicitud de ajuste creada.",
+    created:"Solicitud de ajuste creada. Todavía no cambia el inventario.",
+    count_stale:"El stock físico registrado cambió. Vuelve a consultar y realizar el conteo antes de crear o aplicar otro ajuste.",
+    count_matches:"El conteo coincide con la cantidad registrada. No se creó un ajuste.",
+    reserved_exceeds_quantity:"El conteo sería inferior a las reservas vigentes. Revisa los pedidos antes de aplicar un ajuste.",
     submitted:"Solicitud enviada a aprobación.",
     approved:"Ajuste aprobado.",
     rejected:"Ajuste rechazado.",
@@ -1659,15 +1867,25 @@ async function inventoryAdjustmentsPage(url:URL,session:Session){
   ).join("");
 
   const variantOptions=variants.map((v:any)=>
-    '<option value="'+v.id+'" '+(v.id===selectedVariantId?'selected':'')+'>'+esc(v.label)+' · disp. '+v.available+'</option>'
+    '<option value="'+v.id+'" '+(v.id===selectedVariantId?'selected':'')+'>'+esc(v.label)+'</option>'
   ).join("");
 
-  const canApprove=permissions.has("inventory_adjustments.approve");
-  const canPost=permissions.has("inventory_adjustments.post");
+  const canCreate=options.body.canCreate===true;
+  const canSubmit=options.body.canSubmit===true;
+  const countResult=selectedVariantId&&variants.some(v=>v.id===selectedVariantId)
+    ?await api("/v1/internal/inventory-adjustments/count?locationId="+selectedLocationId+"&variantId="+selectedVariantId,{cookieHeader:session.cookieHeader})
+    :null;
+  const count=countResult?.response?.ok?countResult.body:null;
+  const countPanel='<section class="panel"><h2>Conteo físico por ubicación</h2><p>Cuenta todas las piezas físicas, incluidas las reservadas. La disponibilidad para venta no es el conteo físico.</p><form class="toolbar" method="get" action="/inventory-adjustments"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><label>Variante exacta<select name="variantId" required><option value="">Seleccionar</option>'+variantOptions+'</select></label><button>Consultar existencias de esta ubicación</button></form>'+
+    (count?'<p><strong>'+esc(count.name)+' · '+esc(count.sku)+'</strong></p><p>Físico registrado: <strong>'+esc(count.expectedQuantity)+'</strong> · Reservado: '+esc(count.reservedQuantity)+' · Disponible: '+esc(count.availableQuantity)+'</p>'+
+      (canCreate?'<form class="toolbar" method="post" action="/inventory-adjustments/count"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><input type="hidden" name="variantId" value="'+selectedVariantId+'"><input type="hidden" name="expectedQuantity" value="'+esc(count.expectedQuantity)+'"><input type="hidden" name="key" value="'+crypto.randomUUID()+'"><label>Piezas físicas contadas<input type="number" inputmode="numeric" min="0" max="1000000" step="1" name="countedQuantity" required></label><label>Nota del conteo (sin datos personales)<input name="note" required maxlength="500"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo el conteo para esta ubicación y variante.</label><button>Crear borrador de diferencia</button></form>':'<p>Tu sesión solo permite consultar.</p>'):
+      countResult?'<p>No hay cantidad física registrada para esta variante y ubicación, o no se pudo consultar.</p>':'')+'</section>';
+  const canApprove=options.body.canApprove===true;
+  const canPost=options.body.canPost===true;
 
   const cards=adjustments.length?adjustments.map((a:any)=>{
     let actions="";
-    if(a.status==="DRAFT"){
+    if(a.status==="DRAFT"&&canSubmit){
       actions='<form method="post" action="/inventory-adjustments/'+Number(a.id)+'/submit"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><button>Enviar a aprobación</button></form>';
     }else if(a.status==="SUBMITTED"&&canApprove){
       actions='<div class="toolbar"><form method="post" action="/inventory-adjustments/'+Number(a.id)+'/approve"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><button>Aprobar</button></form><form method="post" action="/inventory-adjustments/'+Number(a.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><input name="reason" maxlength="500" placeholder="Motivo de rechazo" required><button class="ghost">Rechazar</button></form></div>';
@@ -1675,18 +1893,23 @@ async function inventoryAdjustmentsPage(url:URL,session:Session){
       actions='<form method="post" action="/inventory-adjustments/'+Number(a.id)+'/post"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><button>Aplicar al Kardex</button></form>';
     }
 
-    const evidenceForm=(a.status==="DRAFT"||a.status==="SUBMITTED")
+    if(a.status==="APPROVED"&&a.physicalCount&&canApprove){
+      actions+='<form method="post" action="/inventory-adjustments/'+Number(a.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><label>Motivo para repetir conteo<input name="reason" required maxlength="500"></label><button class="ghost">Rechazar conteo aprobado</button></form>';
+    }
+    const lineDetails=(Array.isArray(a.lines)?a.lines:[]).map((line:any)=>'<p>'+esc(line.sku||("Variante "+line.variantId))+' · '+(line.expectedQuantity!=null?'Físico esperado '+esc(line.expectedQuantity)+' · Físico contado '+esc(line.countedQuantity)+' · ':'')+'Diferencia '+esc(line.quantityDelta)+'</p>').join("");
+    const evidenceForm=canCreate&&(a.status==="DRAFT"||a.status==="SUBMITTED")
       ?'<details style="margin-top:12px"><summary>Agregar evidencia</summary><form method="post" action="/inventory-adjustments/'+Number(a.id)+'/evidence" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+selectedLocationId+'"><label>Tipo<select name="evidenceType"><option>DOCUMENT</option><option>PHOTO</option><option>COUNT_SHEET</option><option>COURIER_REPORT</option><option>POLICE_REPORT_REFERENCE</option><option>OTHER</option></select></label><label>Referencia privada<input name="objectReference" maxlength="1000" required placeholder="private://..."></label><label>Descripción<input name="description" maxlength="500"></label><button>Registrar evidencia</button></form></details>'
       :"";
 
-    return '<article class="item"><div class="item-head"><div><h3>'+esc(a.requestNumber)+'</h3><div class="meta">'+esc(a.reasonCode)+' · riesgo '+esc(a.riskLevel)+' · ubicación '+Number(a.locationId)+'</div></div><span class="pill '+(a.riskLevel==="HIGH"||a.riskLevel==="CRITICAL"?'high':'')+'">'+esc(a.status)+'</span></div>'+actions+evidenceForm+'</article>';
+    return '<article class="item"><div class="item-head"><div><h3>'+esc(a.requestNumber)+'</h3><div class="meta">'+esc(a.reasonCode)+' · riesgo '+esc(a.riskLevel)+' · ubicación '+Number(a.locationId)+'</div></div><span class="pill '+(a.riskLevel==="HIGH"||a.riskLevel==="CRITICAL"?'high':'')+'">'+esc(a.status)+'</span></div>'+lineDetails+actions+evidenceForm+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay solicitudes de ajuste en esta ubicación.</div>';
 
   return shell(
     '<div class="eyebrow">Inventario</div><h1>Ajustes y merma</h1><p class="meta">Los cambios excepcionales pasan por solicitud, aprobación y posting auditable antes de modificar el Kardex.</p>'+
     notice+
     '<section class="panel" style="margin-bottom:18px"><form method="get" action="/inventory-adjustments" class="toolbar"><label>Ubicación<select name="locationId">'+locationOptions+'</select></label><button>Ver ubicación</button></form></section>'+
-    '<section class="panel" style="margin-bottom:18px"><h3>Nueva solicitud</h3><form method="post" action="/inventory-adjustments" class="actions"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Ubicación<select name="locationId">'+locationOptions+'</select></label><label>Variante<select name="variantId" required>'+variantOptions+'</select></label><label>Delta<input name="quantityDelta" type="number" step="1" required placeholder="-1 o 1"></label><label>Motivo<select name="reasonCode"><option>COUNT_VARIANCE_NEGATIVE</option><option>COUNT_VARIANCE_POSITIVE</option><option>DAMAGE</option><option>THEFT_SUSPECTED</option><option>THEFT_CONFIRMED</option><option>LOSS_IN_TRANSIT</option><option>LOST_IN_STORE</option><option>EXPIRED</option><option>CONTAMINATED</option><option>DESTRUCTION</option><option>ADMIN_CORRECTION</option><option>RECOVERY_FOUND</option><option>OTHER</option></select></label><label>Detalle<input name="reasonText" maxlength="500"></label><button>Crear solicitud</button></form></section>'+
+    countPanel+
+    (canCreate?'<section class="panel" style="margin-bottom:18px"><h3>Nueva solicitud manual</h3><form method="post" action="/inventory-adjustments" class="actions"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Ubicación<select name="locationId">'+locationOptions+'</select></label><label>Variante<select name="variantId" required>'+variantOptions+'</select></label><label>Delta<input name="quantityDelta" type="number" step="1" required placeholder="-1 o 1"></label><label>Motivo<select name="reasonCode"><option>DAMAGE</option><option>THEFT_SUSPECTED</option><option>THEFT_CONFIRMED</option><option>LOSS_IN_TRANSIT</option><option>LOST_IN_STORE</option><option>EXPIRED</option><option>CONTAMINATED</option><option>DESTRUCTION</option><option>ADMIN_CORRECTION</option><option>RECOVERY_FOUND</option><option>OTHER</option></select></label><label>Detalle<input name="reasonText" maxlength="500"></label><button>Crear solicitud</button></form></section>':'')+
     '<section class="queue">'+cards+'</section>',
     session
   );
@@ -2644,6 +2867,10 @@ Bun.serve({
     }
 
 
+    if(url.pathname==="/assets/workspace.js"&&req.method==="GET"){
+      return new Response(workspaceScript,{headers:securityHeaders({"content-type":"application/javascript; charset=utf-8","cache-control":"no-store"})});
+    }
+
     if(url.pathname==="/credit"&&req.method==="GET"){
       return html(shell(`<div class="eyebrow">M15 · Crédito externo</div>
 <h1>Comparador y simulador de financiamiento</h1>
@@ -2756,6 +2983,61 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
     }
 
 
+    if(url.pathname==="/orders/phone"&&req.method==="GET")return html(await phonePage(url,session));
+    const phonePickupMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)\/pickup-cash$/);
+    if(phonePickupMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(phonePickupMatch[1]),action=String(fd.get("action")||"");
+      const amount=String(fd.get("amount")||"").trim().replace(",",".");
+      const parts=amount.split(".");
+      const amountMinor=/^\d{1,12}(\.\d{1,2})?$/.test(amount)?Number(parts[0])*100+Number((parts[1]||"").padEnd(2,"0")):null;
+      const r=await api("/v1/internal/orders/phone/"+id+"/pickup-cash",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{action,confirmed:true,amountMinor,reference:String(fd.get("reference")||"").trim(),reason:String(fd.get("reason")||"").trim()}});
+      if(r.response?.ok)return redirect("/orders/phone/receipt/"+id);
+      const msg:Record<string,string>={amount_mismatch:"El importe no coincide con el pedido. No se registró efectivo.",payment_evidence_conflict:"Ya existe un registro con otros datos. Revisa el pedido.",action_not_available:"La acción no corresponde al estado actual."};
+      return html(shell(phoneHeading+'<p>'+esc(msg[r.body?.error]||"No se confirmó la acción. Consulta el estado antes de volver a intentar.")+'</p><a href="/orders/phone/receipt/'+id+'">Consultar pedido</a>',session),r.response?.status||503);
+    }
+    const phoneStatusMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)\/status$/);
+    if(phoneStatusMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(phoneStatusMatch[1]);
+      const result=await api("/v1/internal/orders/phone/"+id,{method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{status:String(fd.get("status")||""),reason:String(fd.get("reason")||"").trim(),confirmed:true}});
+      if(result.response?.ok||result.body?.error==="reservation_expired")return redirect("/orders/phone/receipt/"+id);
+      return html(shell(phoneHeading+'<section class="panel"><p>No se confirmó el resultado de esta acción. Consulta el estado actual del pedido antes de intentarlo otra vez.</p><a href="/orders/phone/receipt/'+id+'">Consultar pedido</a></section>',session),result.response?.ok?409:result.response?.status||503);
+    }
+    const phoneReceiptMatch=url.pathname.match(/^\/orders\/phone\/receipt\/(\d+)$/);
+    if(phoneReceiptMatch&&req.method==="GET")return phoneReceipt(Number(phoneReceiptMatch[1]),session);
+    if((url.pathname==="/orders/phone/review"||url.pathname==="/orders/phone/confirm")&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      return url.pathname.endsWith("/review")?reviewPhone(fd,session):confirmPhone(fd,session);
+    }
+    if(url.pathname==="/reports/cash-log/reviews"&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const loc=Number(fd.get("locationId")),date=String(fd.get("date")||"");
+      const parse=(v:FormDataEntryValue|null,signed=false)=>{
+        const input=String(v||"").trim().replace(",",".");
+        if(!(signed?/^-?\d{1,13}(\.\d{1,2})?$/:/^\d{1,13}(\.\d{1,2})?$/).test(input))return null;
+        const [whole,fraction=""]=input.replace(/^-/,"").split(".");
+        const minor=BigInt(whole)*100n+BigInt(fraction.padEnd(2,"0"));
+        return String(input.startsWith("-")?-minor:minor);
+      };
+      const body={locationId:loc,date,openingMinor:parse(fd.get("opening")),countedMinor:parse(fd.get("counted")),otherMinor:parse(fd.get("other"),true),note:String(fd.get("note")||"").trim(),previousId:String(fd.get("previousId")||"")||null,reportDigest:String(fd.get("reportDigest")||""),confirmed:true};
+      const result=await api("/v1/internal/reports/cash-log/reviews",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:String(fd.get("key")||""),body});
+      const back="/reports/cash-log?locationId="+loc+"&date="+encodeURIComponent(date);
+      if(result.response?.ok)return redirect(back);
+      if(!result.response||result.response.status>=500){
+        const fields=["key","locationId","date","reportDigest","previousId","opening","counted","other","note","confirmed"].map(k=>'<input type="hidden" name="'+k+'" value="'+esc(fd.get(k))+'">').join("");
+        return html(shell('<h1>Resultado por comprobar</h1><p>No inicies otra constancia. Reintenta el mismo registro.</p><form method="post" action="/reports/cash-log/reviews"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+fields+'<button>Comprobar la misma constancia</button></form>',session),503);
+      }
+      const msg:Record<string,string>={report_changed:"Los movimientos o pendientes cambiaron. Consulta de nuevo antes de guardar.",newer_review:"Se registró otra revisión. Consulta la constancia reciente.",note_required:"Hace falta justificar la diferencia, incidencia u otra revisión.",idempotency_conflict:"Esa referencia ya se utilizó con otros datos.",invalid_review:"Verifica fecha e importes."};
+      return html(shell('<h1>No se guardó la constancia</h1><p>'+esc(msg[result.body?.error]||"Consulta nuevamente la caja.")+'</p><p><a href="'+esc(back)+'">Volver a consulta de caja</a></p>',session),result.response.status);
+    }
+    if(url.pathname==="/reports/cash-log"&&req.method==="GET")return html(await cashLogPage(url,session));
     if(url.pathname==="/orders"&&req.method==="GET")return html(await ordersPage(url,session));
     if(url.pathname==="/customers"&&req.method==="GET")return html(await customersPage(url,session));
     if(url.pathname==="/suppliers"&&req.method==="GET")return html(await suppliersPage(url,session));
@@ -2767,8 +3049,43 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
     if(url.pathname==="/quality-control"&&req.method==="GET")return html(await qualityControlPage(url,session));
     if(url.pathname==="/vendor-review"&&req.method==="GET")return html(await vendorReviewPage(url,session));
     if(url.pathname==="/purchases"&&req.method==="GET")return html(await purchasesPage(url,session));
+    if(url.pathname==="/cancellation-reviews"&&req.method==="GET")return cancellationReviewPage(url,session);
+    const unpaidResolutionMatch=url.pathname.match(/^\/cancellation-reviews\/(\d+)\/resolve-unpaid$/);
+    if(unpaidResolutionMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(unpaidResolutionMatch[1]),locationId=Number(fd.get("locationId"));
+      const amountMinor=Number(fd.get("amountMinor"));
+      const r=await api("/v1/internal/cancellation-reviews/"+id+"/resolve-unpaid",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{confirmed:true,amountMinor,currency:"HNL",reference:String(fd.get("reference")||"").trim()}});
+      return redirect("/cancellation-reviews?locationId="+locationId+"&n="+(r.response?.ok&&r.body?.resolution?"action":"error"));
+    }
+    const cancelReviewMatch=url.pathname.match(/^\/cancellation-reviews\/(\d+)\/acknowledge$/);
+    if(cancelReviewMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(cancelReviewMatch[1]),locationId=Number(fd.get("locationId"));
+      const r=await api("/v1/internal/cancellation-reviews/"+id+"/acknowledge",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,body:{confirmed:true}});
+      return redirect("/cancellation-reviews?locationId="+locationId+"&n="+(r.response?.ok?"action":"error"));
+    }
+    if(url.pathname==="/payments/web-pickup"&&req.method==="GET")return webCashPage(url,session);
+    const webCashMatch=url.pathname.match(/^\/payments\/web-pickup\/(\d+)$/);
+    if(webCashMatch&&req.method==="GET")return webCashPage(url,session,Number(webCashMatch[1]));
+    if(webCashMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(webCashMatch[1]),raw=String(fd.get("amount")||"").trim().replace(",", "."),parts=raw.split(".");
+      const amountMinor=/^\d{1,12}(\.\d{1,2})?$/.test(raw)?Number(parts[0])*100+Number((parts[1]||"").padEnd(2,"0")):null;
+      const result=await api("/v1/internal/web-pickup-cash/"+id,{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{confirmed:true,amountMinor,reference:String(fd.get("reference")||"").trim()}});
+      if(result.response?.ok)return redirect("/payments/web-pickup/"+id);
+      const msg:Record<string,string>={amount_mismatch:"El importe no coincide con el pedido. No se registró efectivo.",receipt_reference_conflict:"La referencia corresponde a otra constancia. Revisa el recibo.",payment_evidence_conflict:"Ya existe una constancia con datos distintos. Consulta el pedido.",action_not_available:"El pedido requiere revisión antes de registrar efectivo."};
+      return html(shell('<h1>Registro de efectivo</h1><p>'+esc(msg[result.body?.error]||"No se confirmó el resultado. Consulta el pedido antes de reintentar.")+'</p><a href="/payments/web-pickup/'+id+'">Consultar pedido</a>',session),result.response?.status||503);
+    }
     if(url.pathname==="/fulfillment"&&req.method==="GET")return html(await fulfillmentPage(url,session));
     if(url.pathname==="/returns"&&req.method==="GET")return html(await returnsPage(url,session));
+    const returnDetail=url.pathname.match(/^\/returns\/(\d+)$/);
+    if(returnDetail&&req.method==="GET")return html(await returnDetailPage(url,session,Number(returnDetail[1])));
     if(url.pathname==="/inventory-adjustments"&&req.method==="GET")return html(await inventoryAdjustmentsPage(url,session));
     if(url.pathname==="/health-desk"&&req.method==="GET")return html(await healthDeskPage(url,session));
     if(url.pathname==="/economic-readiness"&&req.method==="GET")return html(await economicReadinessPage(session));
@@ -3356,6 +3673,25 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       return redirect("/health-desk?n="+catalogResult(result,ok));
     }
 
+    if(url.pathname==="/inventory-adjustments/count"&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const locationId=Number(fd.get("locationId")||0),variantId=Number(fd.get("variantId")||0);
+      const numberField=(name:string)=>/^\d+$/.test(String(fd.get(name)||""))?Number(fd.get(name)):null;
+      const result=await api("/v1/internal/inventory-adjustments/count",{
+        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:String(fd.get("key")||""),
+        body:{locationId,variantId,expectedQuantity:numberField("expectedQuantity"),countedQuantity:numberField("countedQuantity"),
+          note:String(fd.get("note")||""),confirmed:fd.get("confirmed")==="yes"}
+      });
+      if(!result.response || result.response.status>=500){
+        const fields=["locationId","variantId","expectedQuantity","countedQuantity","note","key","confirmed"].map(k=>'<input type="hidden" name="'+k+'" value="'+esc(fd.get(k))+'">').join("");
+        return html(shell('<section class="panel"><h2>Resultado sin confirmar</h2><p>No vuelvas a contar ni crees otra solicitud hasta confirmar este envío.</p><form method="post" action="/inventory-adjustments/count"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+fields+'<button>Reintentar la misma solicitud</button></form></section>',session),503);
+      }
+      const error=String(result.body?.error||"");
+      const n=result.response.ok?"created":["count_stale","count_matches","reserved_exceeds_quantity"].includes(error)?error:"error";
+      return redirect("/inventory-adjustments?locationId="+locationId+"&variantId="+variantId+"&n="+n);
+    }
+
     if(url.pathname==="/inventory-adjustments"&&req.method==="POST"){
       const fd=await req.formData();
       if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
@@ -3387,7 +3723,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         idempotencyKey:action==="post"?"cc-m12-post-"+id:undefined,
         body:{}
       });
-      return redirect("/inventory-adjustments?locationId="+locationId+"&n="+catalogResult(result,action==="submit"?"submitted":action==="approve"?"approved":"posted"));
+      return redirect("/inventory-adjustments?locationId="+locationId+"&n="+(result.body?.error==="count_stale"?"count_stale":result.body?.error==="reserved_exceeds_quantity"?"reserved_exceeds_quantity":catalogResult(result,action==="submit"?"submitted":action==="approve"?"approved":"posted")));
     }
 
     const adjustmentReject=url.pathname.match(/^\/inventory-adjustments\/(\d+)\/reject$/);
@@ -3562,7 +3898,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
         body:{status:String(fd.get("status")||""),reason:String(fd.get("reason")||"").trim()||null}
       });
-      return redirect("/orders?n="+catalogResult(result,"action"));
+      return redirect("/orders?n="+(result.body?.error==="cancellation_review_active"?"cancellation_review_active":result.body?.error==="cancellation_requires_payment_review"?"cancellation_review":result.body?.error==="fulfillment_transition_required"?"fulfillment_required":result.body?.error==="order_payment_required"?"order_payment_required":catalogResult(result,"action")));
     }
 
     if(url.pathname==="/customers"&&req.method==="POST"){
@@ -3778,18 +4114,59 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
         body:{status:String(fd.get("status")||""),reason:String(fd.get("reason")||"").trim()||null}
       });
-      return redirect("/fulfillment?n="+catalogResult(result,"action"));
+      return redirect("/fulfillment?n="+(result.body?.error==="cancellation_review_active"?"cancellation_review_active":result.body?.error==="cancellation_requires_payment_review"?"cancellation_review":result.body?.error==="pickup_payment_required"?"pickup_payment_required":result.body?.error==="pickup_dispatch_not_allowed"?"pickup_dispatch_not_allowed":catalogResult(result,"action")));
     }
 
-    const returnAction=url.pathname.match(/^\/returns\/(\d+)\/(approve|reject|complete)$/);
+    const cashReceiptAction=url.pathname.match(/^\/returns\/(\d+)\/cash-receipt$/);
+    if(cashReceiptAction&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const id=Number(cashReceiptAction[1]),dest="/returns/"+id;
+      if(fd.get("confirmed")!=="yes")return redirect(dest+"?n=error");
+      const amount=Number(fd.get("amountMinor"));
+      if(!Number.isSafeInteger(amount)||amount<=0)return redirect(dest+"?n=error");
+      const result=await api("/v1/internal/returns/"+id+"/cash-receipt",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:"cc-cash-receipt-"+id,body:{amountMinor:amount,receiptReference:String(fd.get("receiptReference")||"").trim(),disbursedOn:String(fd.get("disbursedOn")||""),disbursed:true}});
+      return redirect(dest+"?n="+catalogResult(result,"action"));
+    }
+    const returnAction=url.pathname.match(/^\/returns\/(\d+)\/(approve|reject|receive|inspect|complete)$/);
     if(returnAction&&req.method==="POST"){
       const fd=await req.formData();
       if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
-      const result=await api("/v1/internal/returns/"+Number(returnAction[1])+"/"+returnAction[2],{
-        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
-        body:{reason:String(fd.get("reason")||"").trim()||null}
+      const id=Number(returnAction[1]),kind=returnAction[2],dest="/returns/"+id;
+      if(kind!=="reject"&&fd.get("confirmed")!=="yes")return redirect(dest+"?n=error");
+      let body:any={reason:String(fd.get("reason")||"").trim()||null};
+      let idempotencyKey:string|undefined;
+      if(kind==="receive"||kind==="inspect"){
+        const read=await api("/v1/internal/returns/"+id,{cookieHeader:session.cookieHeader});
+        if(!read.response?.ok||!read.body?.returnCase)return redirect(dest+"?n=error");
+        const r=read.body.returnCase;
+        idempotencyKey="cc-return-"+kind+"-"+id;
+        if(kind==="receive"){
+          body={locationId:Number(r.orderLocationId)};
+        }else{
+          const items=[];
+          for(const item of r.items||[]){
+            const dispositions=[];
+            let sum=0;
+            for(const d of Object.keys(RETURN_DESTINATIONS)){
+              const raw=fd.get("disp_"+Number(item.id)+"_"+d);
+              if(typeof raw!=="string"||!/^\d+$/.test(raw))return redirect(dest+"?n=error");
+              const quantity=Number(raw);
+              if(!Number.isSafeInteger(quantity)||quantity<0||quantity>Number(item.quantityReceived))return redirect(dest+"?n=error");
+              sum+=quantity;
+              if(quantity)dispositions.push({disposition:d,quantity,notes:String(fd.get("note_"+Number(item.id))||"").trim().slice(0,500)||null});
+            }
+            if(sum!==Number(item.quantityReceived))return redirect(dest+"?n=error");
+            items.push({returnItemId:Number(item.id),dispositions});
+          }
+          if(!items.length)return redirect(dest+"?n=error");
+          body={items};
+        }
+      }
+      const result=await api("/v1/internal/returns/"+id+"/"+kind,{
+        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey,body
       });
-      return redirect("/returns?n="+catalogResult(result,"action"));
+      return redirect(dest+"?n="+catalogResult(result,"action"));
     }
 
     if(url.pathname==="/export/inquiries.csv"&&req.method==="GET"){

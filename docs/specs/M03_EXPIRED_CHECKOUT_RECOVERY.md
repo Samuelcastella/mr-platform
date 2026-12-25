@@ -1,0 +1,8 @@
+# M03 — Recuperar compra interrumpida cuya reserva venció
+
+Relacionado: #145, #155. Un intento pendiente no permite editar el carrito por la interfaz. Si el cliente reanuda después del vencimiento, el servidor debe confirmar el estado del mismo pedido mediante su token. Únicamente CANCELLED + cancellationReason=reservation_expired permite retirar el intento de sesión y actualizar disponibilidad; conservar referencia histórica y carrito, no crear otra orden automáticamente ni iniciar pago. Ante fallo de consulta, conflicto de huella, otro motivo de cancelación o estado desconocido, mantener el intento bloqueado y pedir revisión. Nunca asumir que el reloj del teléfono equivale al del servidor.
+
+Criterios: pedido perdido después de commit; reintento con los mismos identificadores; GET confirma expiración; cero solicitudes de fulfillment/checkout/pago adicional; carrito actualizado y se requiere nueva confirmación explícita. Si no se puede verificar el estado, no limpiar claves. El carrito cambiado durante un intento no reemplaza la variante original. Unitarias y prueba de navegador sobre PostgreSQL DEMO; no producción.
+
+## Evidencia local, 23 dic. 2026
+Pruebas de storefront y Chromium 390 px sobre PostgreSQL 18.7 desechable: pérdida de respuesta tras commit y reanudación, intento de agregar otra prenda bloqueado, vencimiento de la reserva original provocado solo en base DEMO, consulta autoritativa, historial cancelado conservado, regreso al carrito y stock liberado. SQL: dos órdenes (una confirmada L30 con pago pendiente y una cancelada por vencimiento sin fulfillment/checkout/pago), cero duplicados ni salida SALE. Prueba de huella alterada y fallo de consulta mantiene el intento. WebKit pendiente en CI.

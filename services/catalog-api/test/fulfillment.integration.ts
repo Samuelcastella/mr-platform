@@ -216,6 +216,9 @@ const paidDelivery = await confirmManualPayment(deliveryCheckout.body.checkout);
 ok(paidDelivery.response.status === 200 && paidDelivery.body.payment?.status === "PAID", "pago manual confirmado antes de despacho");
 const duplicateConfirmation = await confirmManualPayment(deliveryCheckout.body.checkout);
 ok(duplicateConfirmation.response.status === 409 && duplicateConfirmation.body.error === "invalid_transition", "confirmación manual repetida no duplica pago");
+await db`UPDATE payments SET amount_minor=35999 WHERE id=${deliveryCheckout.body.checkout.payment.id}`;
+ok((await transitionFulfillment(deliveryFulfillment.id,"DISPATCHED")).body.error==="dispatch_payment_required","despacho bloquea pago con importe incorrecto");
+await db`UPDATE payments SET amount_minor=36000 WHERE id=${deliveryCheckout.body.checkout.payment.id}`;
 for (const status of ["DISPATCHED", "OUT_FOR_DELIVERY"]) {
   const step = await transitionFulfillment(deliveryFulfillment.id, status);
   ok(step.response.status === 200 && step.body.fulfillment?.status === status, "fulfillment transiciona a " + status);
@@ -324,14 +327,25 @@ ok(doubleRestock.response.status === 409, "inspección completada no restockea d
 
 const pickupOrderResp = await createOrder("ci-fulfillment-order-pickup", pickupVariant);
 const pickupOrder = pickupOrderResp.body.order;
-const pickupFulfillmentResp = await createFulfillment("ci-fulfillment-pickup-001", pickupOrder, "STORE_PICKUP");
+const pickupPayload={orderId:pickupOrder.id,orderToken:pickupOrder.token,type:"STORE_PICKUP",department:"Cortés",municipality:"DEMO",addressLine:"DEMO",addressReference:"DEMO"};
+const pickupFulfillmentResp=await api("/v1/fulfillments",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-fulfillment-pickup-001"},body:JSON.stringify(pickupPayload)});
+const cleanDestination=pickupFulfillmentResp.body.fulfillment?.destination;
+ok(cleanDestination&&[cleanDestination.department,cleanDestination.municipality,cleanDestination.addressLine,cleanDestination.addressReference].every(x=>x===null),"API elimina dirección residual de retiro");
+const retryPickup=await api("/v1/fulfillments",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-fulfillment-pickup-001"},body:JSON.stringify(pickupPayload)});
+ok(retryPickup.response.status===200&&retryPickup.body.replayed===true,"reintento de retiro normalizado no crea otra entrega");
+
 ok(pickupFulfillmentResp.response.status === 201 && pickupFulfillmentResp.body.fulfillment?.quote?.shippingMinor === 0, "store pickup funciona sin dirección ni envío");
 const pickupFulfillment = pickupFulfillmentResp.body.fulfillment;
-await createCheckout("ci-fulfillment-checkout-pickup", pickupOrder, "CASH");
-for (const status of ["PREPARING", "READY", "DELIVERED"]) {
+const pickupCheckout = await createCheckout("ci-fulfillment-checkout-pickup", pickupOrder, "CASH");
+for (const status of ["PREPARING", "READY"]) {
   const step = await transitionFulfillment(pickupFulfillment.id, status);
   ok(step.response.status === 200, "store pickup transiciona a " + status);
 }
+const unpaidPickup = await transitionFulfillment(pickupFulfillment.id, "DELIVERED");
+ok(unpaidPickup.response.status === 409 && unpaidPickup.body.error === "pickup_payment_required", "retiro sin efectivo confirmado no se entrega");
+const pickupPaid = await confirmManualPayment(pickupCheckout.body.checkout);
+ok(pickupPaid.response.status === 200, "retiro confirma efectivo antes de entregar");
+ok((await transitionFulfillment(pickupFulfillment.id, "DELIVERED")).response.status === 200, "retiro pagado se entrega");
 const pickupOrderDone = await api("/v1/orders/" + pickupOrder.id + "?token=" + encodeURIComponent(pickupOrder.token));
 ok(pickupOrderDone.body.order?.status === "COMPLETED", "pickup entregado completa Order y consume inventario");
 
@@ -345,7 +359,13 @@ ok(codCheckout.payment?.status === "PENDING", "COD Payment inicia PENDING");
 const codBeforeDelivery = await db`SELECT id, status, expected_amount_minor FROM cod_collections WHERE payment_id = ${codCheckout.payment.id}`;
 ok(codBeforeDelivery[0]?.status === "PENDING", "CODCollection inicia PENDING y separado de Payment");
 const codCollectionId = Number(codBeforeDelivery[0].id);
-for (const status of ["PREPARING", "READY", "DISPATCHED", "OUT_FOR_DELIVERY"]) {
+for (const status of ["PREPARING", "READY"]) {
+  ok((await transitionFulfillment(codFulfillment.id,status)).response.status===200,"COD fulfillment avanza a "+status);
+}
+await db`UPDATE cod_collections SET expected_amount_minor=expected_amount_minor-1 WHERE id=${codCollectionId}`;
+ok((await transitionFulfillment(codFulfillment.id,"DISPATCHED")).body.error==="dispatch_payment_required","COD con importe de cobro incorrecto no despacha");
+await db`UPDATE cod_collections SET expected_amount_minor=expected_amount_minor+1 WHERE id=${codCollectionId}`;
+for (const status of ["DISPATCHED", "OUT_FOR_DELIVERY"]) {
   const step = await transitionFulfillment(codFulfillment.id, status);
   ok(step.response.status === 200, "COD fulfillment avanza a " + status);
 }
@@ -386,6 +406,14 @@ ok(paymentAfterReconcile.body.payment?.status === "PAID", "Payment pasa a PAID s
 const unauthorizedInternal = await api("/v1/internal/fulfillments");
 ok(unauthorizedInternal.response.status === 401, "rutas internas de fulfillment requieren autorización");
 
+// Simulate a saved legacy pickup hash from before address sanitization in DEMO only.
+const legacyNormalized={orderId:pickupOrder.id,orderToken:pickupOrder.token,type:"STORE_PICKUP",department:null,municipality:"DEMO",addressLine:"DEMO",addressReference:"DEMO",recipientName:null,recipientPhone:null,heavyQuoteId:null};
+const legacyPickupHash=new Bun.CryptoHasher("sha256").update(JSON.stringify(legacyNormalized)).digest("hex");
+await db`UPDATE fulfillments SET idempotency_hash=${legacyPickupHash},municipality='DEMO',address_line='DEMO',address_reference='DEMO' WHERE order_id=${pickupOrder.id}`;
+const oldRetry=await api("/v1/fulfillments",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-fulfillment-pickup-001"},body:JSON.stringify(pickupPayload)});
+ok(oldRetry.response.status===200&&oldRetry.body.replayed===true,"replay histórico con dirección residual conserva entrega original");
+const oldRow=await db`SELECT count(*)::int n,min(address_line) line FROM fulfillments WHERE order_id=${pickupOrder.id}`;
+ok(oldRow[0]?.n===1&&oldRow[0]?.line==="DEMO","no se reescribe ni duplica una entrega histórica");
 if (failures) {
   console.error(failures + " fallo(s)");
   process.exit(1);

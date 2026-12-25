@@ -4,8 +4,12 @@ import { handleHeavyOrderQuote } from "./heavy-order-quote-routes";
 import { handleCredit as handleInternalCredit } from "./credit-internal-routes";
 import { ensureIntegrationMatrixSchema, handleIntegrationMatrix } from "./integration-matrix";
 import { SQL } from "bun";
+import { readConnection, startupBudget, probeDatabase, sharedProbe, waitForDatabase, safeDbCode } from "./startup-readiness";
 import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
+import { handlePhonePickup } from "./phone-pickup";
+import { ensureCancellationReviewSchema, handleCancellationReview } from "./cancellation-review";
+import { ensureWebPickupCashSchema, handleWebPickupCash } from "./web-pickup-cash";
 import { ensureCheckoutSchema, handleCheckout } from "./checkout";
 import { ensureSimulatedWebhookSchema, handleSimulatedWebhook } from "./simulated-payment-webhook";
 import { ensurePaymentExceptionReviewSchema, handlePaymentExceptionReview } from "./payment-exception-review";
@@ -15,6 +19,8 @@ import { ensureAuthSchema, handleAuth } from "./auth";
 import { ensureCustomersSchema, handleCustomers } from "./customers";
 import { ensureProcurementSchema, handleProcurement } from "./procurement";
 import { ensureReturnsSchema, handleReturns } from "./returns";
+import { ensureReturnCashSchema, handleReturnCash } from "./return-cash-reconciliation";
+import { ensureCashCountSchema, handleCashLog, handleCashCountReview } from "./cash-log";
 import { ensureInventoryAdjustmentsSchema, handleInventoryAdjustments } from "./inventory-adjustments";
 import { ensureHealthDeskSchema, handleHealthDesk } from "./health-desk";
 import { ensureSellerFoundationSchema, handleSellerFoundation } from "./seller-foundation";
@@ -36,16 +42,13 @@ import { ensureInternalOpsSchema, handleInternal } from "./internal-routes";
 import { handleInternalCatalog } from "./catalog-internal";
 import { ensureVendorPortalSchema, handleVendorPortal } from "./vendor-portal";
 
-const db = new SQL({
-  hostname: Bun.env.PGHOST!,
-  port: Number(Bun.env.PGPORT || 5432),
-  username: Bun.env.PGUSER!,
-  password: Bun.env.PGPASSWORD!,
-  database: Bun.env.PGDATABASE!,
-  tls: false,
-  max: 5
-});
+const config=readConnection(Bun.env);
+const budget=startupBudget(Bun.env);
+const db = new SQL({...config,adapter:"postgres",max:5});
+let startupState:"waiting"|"initializing"|"ready"|"failed"="waiting";
+const healthProbe=sharedProbe(()=>probeDatabase(config,2000));
 
+async function initializeSchema(){
 await db`
 CREATE TABLE IF NOT EXISTS locations (
   id BIGSERIAL PRIMARY KEY,
@@ -175,11 +178,15 @@ await ensureCheckoutSchema(db);
 await ensureSimulatedWebhookSchema(db);
 await ensureFulfillmentSchema(db);
 await ensureAuthSchema(db);
+await ensureCancellationReviewSchema(db);
+await ensureWebPickupCashSchema(db);
 await ensurePaymentExceptionReviewSchema(db);
 await ensureGatewayStatusObservationSchema(db);
 await ensureCustomersSchema(db);
 await ensureProcurementSchema(db);
 await ensureReturnsSchema(db);
+await ensureReturnCashSchema(db);
+await ensureCashCountSchema(db);
 await ensureInventoryAdjustmentsSchema(db);
 await ensureHealthDeskSchema(db);
 await ensureSellerFoundationSchema(db);
@@ -198,6 +205,8 @@ await ensureInternalOpsSchema(db);
 await ensureVendorPortalSchema(db);
 await ensureCatalogPhotos(db);
 
+}
+
 const json = (body: unknown, status = 200) =>
   Response.json(body, {
     status,
@@ -212,15 +221,20 @@ const clean = (value: unknown, max: number) =>
 
 const eventNames = new Set(["page_view","cta_click","intent_submit","add_to_cart","checkout_start"]);
 
-Bun.serve({
+const server=Bun.serve({
   port: Number(Bun.env.PORT || 3000),
   async fetch(req) {
     const url = new URL(req.url);
 
-    if (url.pathname === "/health") {
-      const result = await db`SELECT NOW() AS db_time`;
-      return json({ ok: true, service: "MR עדולם Catalog API", database: "connected", dbTime: result[0].db_time });
+    if(url.pathname==="/live") return json({ok:true,service:"MR עדולם Catalog API"});
+    if (url.pathname === "/health" || url.pathname === "/ready") {
+      if(startupState!=="ready")return json({ok:false,service:"MR עדולם Catalog API",database:"unavailable",startup:startupState},503);
+      try{
+        const dbTime=await healthProbe();
+        return json({ ok: true, service: "MR עדולם Catalog API", database: "connected", dbTime });
+      }catch{return json({ok:false,service:"MR עדולם Catalog API",database:"unavailable"},503);}
     }
+    if(startupState!=="ready")return json({error:"service_not_ready"},503);
 
     const creditResponse = await handleCredit(req, url);
     if (creditResponse) return creditResponse;
@@ -239,6 +253,13 @@ Bun.serve({
     const procurementResponse = await handleProcurement(req, url, db);
     if (procurementResponse) return procurementResponse;
 
+    const cashCountResponse=await handleCashCountReview(req,url,db);
+    if(cashCountResponse)return cashCountResponse;
+    const cashLogResponse=await handleCashLog(req,url,db);
+    if(cashLogResponse)return cashLogResponse;
+
+    const returnCashResponse=await handleReturnCash(req,url,db);
+    if(returnCashResponse)return returnCashResponse;
     const returnsResponse = await handleReturns(req, url, db);
     if (returnsResponse) return returnsResponse;
 
@@ -360,6 +381,15 @@ Bun.serve({
         LIMIT 100`;
       return json({ data: rows });
     }
+
+    const cancellationReviewResponse=await handleCancellationReview(req,url,db);
+    if(cancellationReviewResponse)return cancellationReviewResponse;
+
+    const webPickupCashResponse=await handleWebPickupCash(req,url,db);
+    if(webPickupCashResponse)return webPickupCashResponse;
+
+    const phonePickupResponse = await handlePhonePickup(req, url, db, clean);
+    if (phonePickupResponse) return phonePickupResponse;
 
     const orderResponse = await handleOrders(req, url, db, clean);
     if (orderResponse) return orderResponse;
@@ -499,3 +529,20 @@ Bun.serve({
     });
   }
 });
+
+
+// Start HTTP first: Railway's existing /health cannot pass before schema initialization.
+// Retry only the read-only startup probe. Schema statements execute once, never blindly retried.
+try{
+  await waitForDatabase(ms=>probeDatabase(config,ms),{budgetMs:budget,onRetry:(code,attempt)=>console.warn("catalog_db_wait",JSON.stringify({code,attempt}))});
+  startupState="initializing";
+  await initializeSchema();
+  startupState="ready";
+  console.info("catalog_startup_ready");
+}catch(error){
+  startupState="failed";
+  console.error("catalog_startup_failed",JSON.stringify({code:safeDbCode(error)}));
+  server.stop(true);
+  try{await db.close({timeout:0})}catch{}
+  process.exit(1);
+}

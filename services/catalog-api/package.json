@@ -2,7 +2,7 @@
   "name": "mr-catalog-api",
   "version": "0.2.0",
   "private": true,
-  "packageManager": "bun@1.2.0",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "start": "bun run index.ts"
   }

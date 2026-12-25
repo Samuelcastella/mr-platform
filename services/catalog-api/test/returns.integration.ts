@@ -216,6 +216,48 @@ ok(manager.session.response.status === 200, "MANAGER inicia sesión");
 ok(support.session.response.status === 200, "Customer Support inicia sesión");
 ok(receiver.session.response.status === 200, "Inventory Operator scoped inicia sesión");
 
+// Customer-initiated cases use the same M09 queue, but never gain staff authority.
+const publicOrder=await insertOrder("COMPLETED",2);
+const [publicAccess]=await db`SELECT public_token FROM orders WHERE id=${publicOrder.orderId}`;
+const [ineligibleAccess]=await db`SELECT public_token FROM orders WHERE id=${ineligible.orderId}`;
+const publicPath='/v1/orders/'+publicOrder.orderId+'/returns';
+const publicKey='customer-return-demo-'+crypto.randomUUID();
+const payload={orderToken:publicAccess.public_token,requestedResolution:"EXCHANGE",reasonCode:"FIT",reasonNote:"DEMO",items:[{orderItemId:publicOrder.orderItemId,quantity:1}]};
+const publicPost=(key:string,body:any,path=publicPath)=>api(path,{method:"POST",headers:{"content-type":"application/json","idempotency-key":key},body:JSON.stringify(body)});
+const before=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${variantId} ORDER BY location_id`;
+ok((await api(publicPath)).response.status===404,"customer return no token no disclosure");
+ok((await api(publicPath+"?token="+ineligibleAccess.public_token)).response.status===404,"customer return wrong token no disclosure");
+ok((await publicPost(publicKey,{...payload,orderToken:ineligibleAccess.public_token})).response.status===404,"customer POST rejects wrong order token");
+ok((await publicPost(publicKey,{...payload,orderToken:ineligibleAccess.public_token,items:[{orderItemId:ineligible.orderItemId,quantity:1}]},"/v1/orders/"+ineligible.orderId+"/returns")).response.status===409,"customer cannot return undelivered order");
+ok((await publicPost(publicKey,{...payload,items:[{orderItemId:eligible.orderItemId,quantity:1}]})).response.status===404,"customer cannot use another order's item");
+ok((await publicPost(publicKey,{...payload,items:[{orderItemId:publicOrder.orderItemId,quantity:3}]})).response.status===409,"customer cannot exceed purchased quantity");
+const simultaneous=await Promise.all([publicPost(publicKey,payload),publicPost(publicKey,payload)]);
+ok(simultaneous.map(x=>x.response.status).sort().join(",")==="200,201","concurrent duplicate retries replay same case");
+const publicCase=simultaneous[0].body.returnCase;
+ok(publicCase?.id===simultaneous[1].body.returnCase?.id && publicCase?.status==="REQUESTED","same case and manual review");
+ok(!("reasonNote" in publicCase)&&!("orderLocationId" in publicCase)&&!("dispositions" in publicCase.items[0]),"public projection excludes internal fields");
+ok((await publicPost(publicKey,{...payload,reasonCode:"DAMAGED"})).response.status===409,"same key different reason rejected");
+ok((await publicPost(publicKey+"-other",{...payload,items:[{orderItemId:publicOrder.orderItemId,quantity:2}]})).response.status===409,"current request reserves eligible return quantity only");
+const queue=await api("/v1/internal/returns?orderId="+publicOrder.orderId,{headers:staffHeaders(support.session)});
+ok(queue.response.status===200&&JSON.stringify(queue.body).includes(publicCase.returnNumber),"customer case visible to operational queue");
+const scopedQueue=await api("/v1/internal/returns",{headers:staffHeaders(receiver.session)});
+ok(scopedQueue.response.status===200&&JSON.stringify(scopedQueue.body).includes(publicCase.returnNumber),"inventory operator sees scoped return queue");
+const otherQueue=await api("/v1/internal/returns",{headers:staffHeaders(wrongReceiver.session)});
+ok(otherQueue.response.status===200&&!JSON.stringify(otherQueue.body).includes(publicCase.returnNumber),"other location cannot see customer return in queue");
+const restrictedFinance=await api("/v1/internal/returns/"+publicCase.id+"/cash-receipt",{headers:staffHeaders(manager.session)});
+ok(restrictedFinance.response.status===403,"manager sin payments.refund no accede conciliación financiera");
+const customerApprove=await api("/v1/internal/returns/"+publicCase.id+"/approve",{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+ok(customerApprove.response.status!==200,"customer cannot approve");
+const staffApprove=await api("/v1/internal/returns/"+publicCase.id+"/approve",{method:"POST",headers:staffHeaders(manager.session),body:"{}"});
+ok(staffApprove.response.status===200,"authorized staff approves customer case");
+const publicHistory=await api(publicPath+"?token="+publicAccess.public_token);
+ok(publicHistory.body.returns?.[0]?.status==="APPROVED","customer sees authoritative approval");
+const after=await db`SELECT quantity,reserved FROM inventory WHERE variant_id=${variantId} ORDER BY location_id`;
+ok(JSON.stringify(before)===JSON.stringify(after),"request and approval do not touch inventory");
+const [countPayment]=await db`SELECT count(*)::int AS n FROM payments WHERE order_id=${publicOrder.orderId}`;
+ok(countPayment.n===0,"request and approval never create payment");
+const auditPublic=await db`SELECT actor_service FROM audit_events WHERE resource_type='ReturnCase' AND resource_id=${String(publicCase.id)} AND action='return.requested'`;
+ok(auditPublic[0]?.actor_service==="storefront-customer","customer-origin audit actor distinct");
 const ineligibleReturn = await api("/v1/internal/returns", {
   method: "POST",
   headers: staffHeaders(
