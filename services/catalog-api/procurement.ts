@@ -703,15 +703,34 @@ async function createPurchaseOrder(req: Request, db: DB) {
   const variantById = new Map<number, any>(
     variants.map((row: any) => [Number(row.id), row])
   );
-  const subtotalMinor = normalized.value.items.reduce(
-    (sum, item) => sum + item.quantityOrdered * item.unitCostMinor,
-    0
+  // Each normalized input is already a nonnegative safe integer, but
+  // multiplication and addition can exceed the exact JSON number range.
+  // Derive every authoritative amount as BigInt, then convert only after
+  // proving that the stored and returned minor units are representable.
+  const maxExactMinor = BigInt(Number.MAX_SAFE_INTEGER);
+  const exactLineTotals = normalized.value.items.map(
+    item => BigInt(item.quantityOrdered) * BigInt(item.unitCostMinor)
   );
-  const grandTotalMinor =
-    subtotalMinor +
-    normalized.value.shippingEstimateMinor +
-    normalized.value.taxEstimateMinor +
-    normalized.value.otherCostsMinor;
+  const exactSubtotal = exactLineTotals.reduce((sum, total) => sum + total, 0n);
+  const exactGrandTotal =
+    exactSubtotal +
+    BigInt(normalized.value.shippingEstimateMinor) +
+    BigInt(normalized.value.taxEstimateMinor) +
+    BigInt(normalized.value.otherCostsMinor);
+  if (
+    exactLineTotals.some(total => total > maxExactMinor) ||
+    exactSubtotal > maxExactMinor ||
+    exactGrandTotal > maxExactMinor
+  ) {
+    return json({ error: "invalid_cost_total" }, 400);
+  }
+  const lineTotalsByVariant = new Map(
+    normalized.value.items.map((item, index) => [
+      item.variantId, Number(exactLineTotals[index])
+    ])
+  );
+  const subtotalMinor = Number(exactSubtotal);
+  const grandTotalMinor = Number(exactGrandTotal);
 
   const actor = actorFields(auth.actor);
 
@@ -755,7 +774,7 @@ async function createPurchaseOrder(req: Request, db: DB) {
           ${item.supplierSku}, ${item.originCountryCode},
           ${item.quantityOrdered}, 0, ${item.unitCostMinor},
           ${normalized.value.currency},
-          ${item.quantityOrdered * item.unitCostMinor}
+          ${lineTotalsByVariant.get(item.variantId)!}
         )`;
     }
 
