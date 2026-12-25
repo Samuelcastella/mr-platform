@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
 
 type DB = any;
 type InquiryData = {
@@ -15,6 +16,14 @@ export async function ensureMoreUnitsInquirySchema(db: DB) {
   await db`ALTER TABLE public_inquiries ADD COLUMN IF NOT EXISTS more_units_key TEXT`;
   await db`ALTER TABLE public_inquiries ADD COLUMN IF NOT EXISTS more_units_hash TEXT`;
   await db`CREATE UNIQUE INDEX IF NOT EXISTS idx_public_inquiries_more_units_key ON public_inquiries(more_units_key)`;
+  await db`ALTER TABLE public_inquiries ADD COLUMN IF NOT EXISTS more_units_response JSONB`;
+  await db`CREATE TABLE IF NOT EXISTS more_units_responses (
+    inquiry_id BIGINT NOT NULL REFERENCES public_inquiries(id) ON DELETE RESTRICT,
+    revision INTEGER NOT NULL CHECK(revision>0), request_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+    payload JSONB NOT NULL, staff_user_id BIGINT NOT NULL REFERENCES staff_users(id) ON DELETE RESTRICT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(inquiry_id,revision), UNIQUE(inquiry_id,request_key)
+  )`;
 }
 
 export function decodeMoreUnits(value: unknown) {
@@ -71,4 +80,48 @@ export async function submitMoreUnitsInquiry(req: Request, db: DB, data: Inquiry
   if (rows.length) return result(rows[0], false);
   const raced = await read();
   return raced?.more_units_hash === hash ? result(raced,true) : json({error:"idempotency_conflict"},409);
+}
+
+export async function respondMoreUnits(req: Request, db: DB, id: number) {
+  const auth = await authorizeInternal(req,db,"inquiries.write",{mutation:true});
+  if (!auth.ok) return auth.response;
+  if(auth.actor.type!=="USER") return json({error:"human_response_required"},403);
+  const key=(req.headers.get("idempotency-key")||"").toLowerCase();
+  if(!uuid.test(key))return json({error:"invalid_request_key"},400);
+  let b:any;
+  try { b=await req.json() } catch { return json({error:"invalid_json"},400) }
+  const allowed=["availability","quantity","unitPriceMinor","readyDate","message","expectedRevision","confirmed"];
+  if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!allowed.includes(k))||b.confirmed!==true||
+    !Number.isSafeInteger(b.expectedRevision)||b.expectedRevision<0||!["confirmed","unconfirmed","unavailable"].includes(b.availability))
+    return json({error:"invalid_response"},400);
+  const quantity=b.quantity??null, unitPriceMinor=b.unitPriceMinor??null, readyDate=b.readyDate??null;
+  const message=b.message??null;
+  if((message!==null&&(typeof message!=="string"||message.length>500))||
+    (b.availability==="confirmed"&&(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000))||
+    (b.availability!=="confirmed"&&(quantity!==(b.availability==="unavailable"?0:null)||unitPriceMinor!==null||readyDate!==null))||
+    (unitPriceMinor!==null&&(!Number.isSafeInteger(unitPriceMinor)||unitPriceMinor<0||unitPriceMinor>1000000000))||
+    (readyDate!==null&&(typeof readyDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(readyDate)||!Number.isFinite(Date.parse(readyDate))||new Date(readyDate).toISOString().slice(0,10)!==readyDate)))
+    return json({error:"invalid_response"},400);
+  const normalized={availability:b.availability,quantity,unitPriceMinor,readyDate,message:message?.trim()||null,expectedRevision:b.expectedRevision};
+  const hash=createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+  const actor=auth.actor;
+  const out:any=await db.begin(async(tx:DB)=>{
+    const [r]=await tx`SELECT id,more_units::text AS more_units,more_units_response::text AS more_units_response FROM public_inquiries WHERE id=${id} FOR UPDATE`;
+    const request=decodeMoreUnits(r?.more_units);
+    if(!request||request.quantityMeaning!=="total_requested")return {error:"not_found",status:404};
+    const [prior]=await tx`SELECT request_hash,payload::text AS payload FROM more_units_responses WHERE inquiry_id=${id} AND request_key=${key}`;
+    if(prior)return prior.request_hash===hash?{response:decodeMoreUnits(prior.payload),replayed:true}:{error:"idempotency_conflict",status:409};
+    const revision=decodeMoreUnits(r.more_units_response)?.revision||0;
+    if(revision!==b.expectedRevision)return {error:"response_changed",status:409};
+    if(quantity!==null&&quantity>request.totalQuantity)return {error:"quantity_exceeds_requested",status:400};
+    const response={revision:revision+1,availability:b.availability,confirmedQuantity:quantity,unitPriceMinor,
+      totalPriceMinor:unitPriceMinor===null?null:unitPriceMinor*quantity,currency:unitPriceMinor===null?null:"HNL",readyDate,message:normalized.message,recordedAt:new Date().toISOString()};
+    const payload=JSON.stringify(response);
+    await tx`INSERT INTO more_units_responses(inquiry_id,revision,request_key,request_hash,payload,staff_user_id)
+      VALUES(${id},${response.revision},${key},${hash},${payload}::text::jsonb,${actor.userId})`;
+    await tx`UPDATE public_inquiries SET more_units_response=${payload}::text::jsonb,updated_at=NOW() WHERE id=${id}`;
+    await writeAuditEvent(tx,{...auditActor(actor),action:"inquiry.more_units_response_recorded",resourceType:"Inquiry",resourceId:id,outcome:"SUCCESS",metadata:{revision:response.revision,availability:response.availability}});
+    return {response,replayed:false};
+  });
+  return out.error?json({error:out.error},out.status):json(out,out.replayed?200:201);
 }
