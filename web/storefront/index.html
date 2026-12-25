@@ -208,6 +208,18 @@ header a:focus-visible,header button:focus-visible{outline:3px solid var(--gold2
 .pickup-steps li span{display:grid;place-items:center;width:24px;height:24px;border:1px solid currentColor;border-radius:100%;flex:none}
 @media(max-width:699px){.tracking-head{align-items:flex-start;flex-direction:column}.tracking-head #refreshOrdersButton{align-self:flex-start}}
 @media(min-width:700px){.pickup-steps{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.order-detail-lines{list-style:none;margin:12px 0;padding:0;display:grid;gap:12px}
+.order-detail-line{display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid #d8cdbc;border-radius:8px;min-width:0}
+.order-detail-line .cart-product-info p{margin:4px 0}
+.order-detail-line .order-image-label{font-size:12px;line-height:16px;display:block;text-align:center;max-width:76px}
+.order-detail-line .order-photo-fallback{display:grid;place-items:center;text-align:center;font-size:12px;line-height:16px;padding:4px}
+.order-detail-line figure{margin:0;flex-shrink:0}
+.order-detail-line [hidden]{display:none!important}
+.order-totals{display:grid;gap:4px;margin:12px 0}
+.order-totals div{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.cancel-withdraw{margin-top:24px;border:1px solid #d8cdbc;border-radius:8px;padding:12px}
+.cancel-withdraw summary{cursor:pointer;font-weight:600;padding:8px 0}
+.cancel-withdraw button{margin-top:12px}
 </style><link rel="stylesheet" href="/assets/storefront-design.css?v=2"></head><body><a class="skip" href="#app" onclick="event.preventDefault();document.getElementById('app').focus()">Saltar al contenido principal</a><div class="utility"><span class="u-left"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg> Envíos a Honduras <i aria-hidden="true">⌄</i></span><span class="u-mid"><b>Nuevos productos</b><b>Compra sencilla</b><b>Atención personalizada</b></span><span class="u-right">Honduras (HNL) <i aria-hidden="true">⌄</i> <em>ES <i aria-hidden="true">⌄</i></em></span></div><header><div class="top"><a class="brand brand-signature" id="brand" href="#/" aria-label="MR עדולם, inicio"><img class="crown" src="/assets/logo-gold.png" alt="" width="92" height="167"></a><form class="search" role="search" aria-label="Buscar productos" onsubmit="searchProducts(event)"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><input id="searchInput" type="search" autocomplete="off" placeholder="Buscar productos, marcas y más…" aria-label="Buscar en el catálogo"></form><div class="actions"><button class="act" onclick="announce('Favoritos guardados: '+favs().length)" aria-label="Favoritos"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M12 20s-7-4.4-9-9.2C1.7 7.6 3.8 4.5 7 4.5c2 0 3.4 1 5 3 1.6-2 3-3 5-3 3.2 0 5.3 3.1 4 6.3-2 4.8-9 9.2-9 9.2Z"/></svg><span>Favoritos</span></button><button class="act" onclick="go('account')" aria-label="Abrir cuenta"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.2 4-6 8-6s7 1.8 8 6"/></svg><span>Mi cuenta</span></button><button class="act cartbtn" onclick="go('cart')" aria-label="Abrir carrito"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.5l2.2 11h10.6L20.5 7H6.5"/><circle cx="9" cy="19.5" r="1.4"/><circle cx="17" cy="19.5" r="1.4"/></svg><b id="count" aria-live="polite">0</b><span>Carrito</span></button></div></div><nav aria-label="Navegación principal"><a href="#/">Inicio</a><a href="#/catalog">Catálogo</a><a href="#/brand">El mundo MR עדולם</a><a href="#/orders">Mis pedidos</a><a href="#/connect">Contacto</a></nav></header><main id="app" tabindex="-1"><noscript>Activa JavaScript para ver la tienda de MR עדולם.</noscript></main><nav class="mobile-nav" aria-label="Navegación móvil"><a href="#/"><b>⌂</b><span>Inicio</span></a><a href="#/catalog"><b>⌕</b><span>Catálogo</span></a><a href="#/brand"><b aria-hidden="true">✦</b><span>Marca</span></a><a href="#/account"><b>♙</b><span>Cuenta</span></a><a href="#/cart"><b>▣</b><span>Carrito</span></a></nav><div id="status" class="status" role="status" aria-live="polite" hidden></div><script>
 const products=[];
 let catalogSize="",catalogCondition="",catalogAvailable=false;
@@ -770,6 +782,55 @@ async function confirmOrder(){
 }
 let orderRefreshBusy=false;
 let orderVerification=new Map();
+let verifiedOrderDetails=new Map();
+function historicalAmount(minor,currency){
+ if(!Number.isSafeInteger(minor)||minor<0||typeof currency!=='string'||!/^[A-Z]{3}$/.test(currency))return 'Por consultar';
+ try{return escapeHTML(money(minor/100,currency))}catch{return 'Por consultar'}
+}
+function currentOrderPhoto(item){
+ // Match the exact purchased variant, never by name, price, size or arbitrary image URL.
+ if(!Number.isSafeInteger(item.variantId)||item.variantId<1)return '';
+ const product=products.find(p=>Array.isArray(p.variants)&&p.variants.some(v=>Number(v.id)===item.variantId));
+ if(!product)return '';
+ for(const image of [product.image,...(Array.isArray(product.images)?product.images.map(x=>x?.url):[])]){
+  if(typeof image!=='string')continue;
+  try{const u=new URL(image,location.origin);
+   if(u.origin===location.origin&&!u.search&&!u.hash&&/^\/api\/v1\/catalog-photos\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(u.pathname))return escapeHTML(u.pathname)
+  }catch{}
+ }
+ return '';
+}
+function orderDetailView(detail,verifiedDelivery=false){
+ const {order,fulfillment}=detail||{};
+ if(!order)return '<p>Actualiza el pedido para consultar los productos y precios registrados.</p>';
+ const items=Array.isArray(order.items)?order.items:[];
+ const lines=items.map(i=>{
+  if(!i||typeof i!=='object')return '';
+  const photo=currentOrderPhoto(i),label=escapeHTML(i.productName||'Producto no identificado');
+  const visual=photo?'<img class="cart-thumb" src="'+photo+'" alt="Foto actual del producto" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true;this.nextElementSibling.hidden=false;this.nextElementSibling.nextElementSibling.hidden=true"><span class="order-image-label" hidden>Foto no disponible</span><span class="order-image-label">Foto actual</span>':'<span class="cart-thumb order-photo-fallback">Foto no disponible</span>';
+  const size=i.variant?.size,color=i.variant?.color,variant=[size!=null&&String(size)?'Talla '+escapeHTML(size):'',color!=null&&String(color)?'Color '+escapeHTML(color):''].filter(Boolean).join(' · ');
+  return '<li class="order-detail-line"><figure>'+visual+'</figure><div class="cart-product-info"><b>'+label+'</b><p>'+ (variant||'Talla y color no registrados')+'</p><p>Cantidad: '+(Number.isSafeInteger(i.quantity)&&i.quantity>0?i.quantity:'Por consultar')+'</p><p>Precio unitario: '+historicalAmount(i.unitPriceMinor,i.currency)+'</p><p><b>Importe: '+historicalAmount(i.lineTotalMinor,i.currency)+'</b></p></div></li>'
+ }).join('');
+ const mode=verifiedDelivery&&fulfillment?.type==='STORE_PICKUP'?'Retiro en tienda':verifiedDelivery&&['LOCAL_DELIVERY','COURIER'].includes(fulfillment?.type)?'Entrega a domicilio':'Por consultar';
+ let place='';
+ if(mode==='Retiro en tienda')place='<p><b>Sede registrada:</b> '+(order.pickupLocationName?escapeHTML(order.pickupLocationName):'Por confirmar con la tienda')+'. Confirma dirección y horario antes de salir.</p>';
+ if(mode==='Entrega a domicilio'){
+  const destination=[fulfillment.destination?.department,fulfillment.destination?.municipality].filter(x=>typeof x==='string'&&x).map(escapeHTML).join(' · ');
+  if(destination)place='<p><b>Destino:</b> '+destination+'</p>';
+ }
+ return '<div class="order-detail"><h4>Productos del pedido</h4>'+(lines?'<ul class="order-detail-lines">'+lines+'</ul>':'<p>Este pedido no tiene detalle de productos disponible. Pide ayuda con su referencia.</p>')+'<div class="order-totals"><div><span>Productos</span><span>'+historicalAmount(order.subtotalMinor,order.currency)+'</span></div><div><span>Envío registrado</span><span>'+historicalAmount(order.shippingTotalMinor,order.currency)+'</span></div>'+((Number.isSafeInteger(order.discountTotalMinor)&&order.discountTotalMinor>0)?'<div><span>Descuento registrado</span><span>'+historicalAmount(order.discountTotalMinor,order.currency)+'</span></div>':'')+((Number.isSafeInteger(order.taxTotalMinor)&&order.taxTotalMinor>0)?'<div><span>Impuesto registrado</span><span>'+historicalAmount(order.taxTotalMinor,order.currency)+'</span></div>':'')+'<div><b>Total del pedido</b><b>'+historicalAmount(order.grandTotalMinor,order.currency)+'</b></div></div><p><b>Modalidad:</b> '+mode+'</p>'+place+'</div>';
+}
+function historicalVariant(raw){
+ if(typeof raw==='string')try{raw=JSON.parse(raw)}catch{return {}}
+ return raw&&typeof raw==='object'&&!Array.isArray(raw)?{size:raw.size,color:raw.color}:{}
+}
+function verifiedOrderDetail(ref,order,fulfillment){
+ if(!order||String(order.id)!==String(ref.id)||!Object.hasOwn(ORDER_LABELS,order.status))return null;
+ const {id,status,currency,subtotalMinor,shippingTotalMinor,discountTotalMinor,taxTotalMinor,grandTotalMinor,pickupLocationName}=order;
+ const items=Array.isArray(order.items)?order.items.filter(i=>i&&typeof i==='object').map(i=>({variantId:i.variantId,productName:i.productName,variant:historicalVariant(i.variant),quantity:i.quantity,currency:i.currency,unitPriceMinor:i.unitPriceMinor,lineTotalMinor:i.lineTotalMinor})):null;
+ const exact=fulfillment&&String(fulfillment.orderId)===String(ref.id)&&fulfillment.orderStatus===status;
+ return {order:{id,status,currency,subtotalMinor,shippingTotalMinor,discountTotalMinor,taxTotalMinor,grandTotalMinor,pickupLocationName,items},fulfillment:exact?{type:fulfillment.type,destination:{department:fulfillment.destination?.department,municipality:fulfillment.destination?.municipality}}:null}
+}
 function ordersView(){
  const refs=orderRefs();
  if(!refs.length)return '<div class="panel empty"><h2>Aún no tienes pedidos</h2><p>Cuando confirmes una compra aparecerá aquí.</p><button class="small" onclick="go(\'catalog\')">Explorar catálogo</button></div>';
@@ -777,13 +838,13 @@ function ordersView(){
  const v=orderVerification.get(String(o.id));
  const exact=!!v?.order&&!!v?.delivery&&v.consistent;
  const note=orderRefreshBusy?'Consultando el estado actual…':!v?'Estado guardado. Actualiza para comprobarlo.':v.order&&v.delivery&&v.payment&&v.consistent?'Verificado: '+new Date(v.at).toLocaleString('es-HN'):'No pudimos verificar toda la información. Los datos guardados pueden estar desactualizados.';
- return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<div class="product-actions">'+((["CONFIRMED","PROCESSING","READY"].includes(o.status)||o.cancellationReviewStatus)?'<a class="small" href="#/cancel/'+encodeURIComponent(o.id)+'">'+(o.cancellationReviewStatus?'Consultar cancelación':'Solicitar cancelación')+'</a>':"")+'<a class="small" href="#/returns/'+encodeURIComponent(o.id)+'">Devoluciones y cambios</a><a href="#/connect">Pedir ayuda con el pedido</a></div></article>';
+ return '<article class="panel order-card"><div class="row"><div><div class="meta">Pedido</div><h3>'+escapeHTML(o.orderNumber||('#'+o.id))+'</h3></div><span class="badge">'+knownLabel(ORDER_LABELS,o.status)+'</span></div><p role="status">'+escapeHTML(note)+'</p>'+paymentSummary(o)+orderDetailView(v?.order?verifiedOrderDetails.get(String(o.id)):null,exact&&!orderRefreshBusy)+'<p><b>'+(exact&&!orderRefreshBusy?'Entrega:':'Último estado de entrega:')+'</b> '+fulfillmentLabel(o)+(o.department?' · '+escapeHTML(o.department):'')+'</p>'+pickupProgress(o,exact&&!orderRefreshBusy)+'<div class="product-actions">'+((["CONFIRMED","PROCESSING","READY"].includes(o.status)||o.cancellationReviewStatus)?'<a class="small" href="#/cancel/'+encodeURIComponent(o.id)+'">'+(o.cancellationReviewStatus?'Consultar cancelación':'Solicitar cancelación')+'</a>':"")+'<a class="small" href="#/returns/'+encodeURIComponent(o.id)+'">Devoluciones y cambios</a><a href="#/connect">Pedir ayuda con el pedido</a></div></article>';
  }).join('')+'</section>';
 }
 async function readTrackingResource(path,id,token,key){
  if(!id||!token)return null;
  try{
-  const r=await fetch('/api/v1/'+path+'/'+encodeURIComponent(id)+'?token='+encodeURIComponent(token),{cache:'no-store'});
+  const r=await fetch('/api/v1/'+path+'/'+encodeURIComponent(id)+'?token='+encodeURIComponent(token),{cache:'no-store',referrerPolicy:'no-referrer'});
   if(!r.ok)return null;
   const j=await r.json(),data=j[key];
   return data&&String(data.id)===String(id)?data:null;
@@ -810,13 +871,13 @@ async function refreshOrders(verbose=false){
    if(paymentOK)Object.assign(patch,{grandTotalMinor:co.amountMinor,currency:co.currency,paymentMethod:co.paymentMethod,paymentStatus:co.payment.status});
    if(deliveryOK)Object.assign(patch,{fulfillmentStatus:ff.status,fulfillmentType:ff.type,department:ff.destination?.department||null});
    const verification={order:orderOK,payment:paymentOK,delivery:deliveryOK,consistent,at:Date.now()};
-   return {id:x.id,token:x.token,patch,verification};
+   return {id:x.id,token:x.token,patch,verification,detail:verifiedOrderDetail(x,o,ff)};
   }));
   const updates=new Map(results.map(x=>[String(x.id),x]));
   saveOrderRefs(orderRefs().map(x=>{
    const u=updates.get(String(x.id));
    if(!u||u.token!==x.token)return x;
-   orderVerification.set(String(x.id),u.verification);return {...x,...u.patch};
+   orderVerification.set(String(x.id),u.verification);verifiedOrderDetails.set(String(x.id),u.detail);return {...x,...u.patch};
   }));
   if(verbose)announce(results.every(x=>x.verification.order&&x.verification.payment&&x.verification.delivery&&x.verification.consistent)?'Pedidos actualizados':'Información incompleta. Intenta actualizar de nuevo.');
  }finally{
@@ -838,7 +899,7 @@ function cancelView(id){
  if(page.error)out+='<p class="panel" role="alert">'+escapeHTML(page.error)+'</p>';
  if(page.loading)return out+'<p role="status">Consultando el pedido…</p></section>';
  if(!d)return out+'<div class="panel"><p>No pudimos consultar la solicitud. No se confirma una cancelación.</p><button onclick="loadCancelReview('+Number(id)+')">Actualizar</button></div></section>';
- out+='<div class="panel"><p>La solicitud pausa preparación y entrega si aún no se han realizado. No cancela automáticamente el pedido, ni cambia el pago ni registra un reembolso. El equipo debe revisar el caso.</p>';
+ out+='<div class="panel">'+orderDetailView(page.detail,!!page.detail?.fulfillment)+'</div><div class="panel"><p>La solicitud pausa preparación y entrega si aún no se han realizado. No cancela automáticamente el pedido, ni cambia el pago ni registra un reembolso. El equipo debe revisar el caso.</p>';
  const active=d.review&&["REQUESTED","REVIEWING"].includes(d.review.status);
  if(d.review){
    const label={REQUESTED:'Solicitud recibida',REVIEWING:'En revisión',WITHDRAWN:'Solicitud retirada',RESOLVED_UNPAID:'Pedido cancelado sin cobro',RESOLVED_CASH:'Pedido cancelado con devolución registrada'}[d.review.status]||'Por comprobar';
@@ -853,16 +914,21 @@ function cancelView(id){
  }else if(d.canRequest){
    out+='<form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',false)"><div class="field"><label for="cancelReason">Motivo</label><select id="cancelReason" required><option value="">Selecciona</option>'+Object.entries(CANCEL_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><label><input type="checkbox" id="cancelConfirmed" required> Solicito que el equipo revise la cancelación completa de mi pedido.</label><button class="primary" type="submit">Enviar solicitud de cancelación</button></form>';
  }else if(d.canWithdraw&&active){
-   out+='<form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',true)"><label><input type="checkbox" id="cancelConfirmed" required> Quiero retirar mi solicitud y entiendo que la tienda podrá continuar este pedido.</label><button class="small" type="submit">Retirar mi solicitud</button></form>';
+   out+='<p><button class="primary" onclick="loadCancelReview('+Number(id)+')">Actualizar estado</button></p>';
+   out+='<details class="cancel-withdraw"><summary>¿Quieres mantener el pedido?</summary><p>Retirar la solicitud permite que la tienda continúe la preparación y entrega. No cancela el pedido.</p><form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',true)"><label><input type="checkbox" id="cancelConfirmed" required> Quiero retirar mi solicitud y entiendo que la tienda podrá continuar este pedido.</label><button class="small" type="submit">Retirar mi solicitud</button></form></details>';
  }else if(!active&&!['RESOLVED_UNPAID','RESOLVED_CASH'].includes(d.review?.status))out+='<p>El pedido no admite una nueva solicitud previa a la entrega en este momento.</p><a href="#/connect">Pedir ayuda</a>';
- return out+'<p><button class="small" onclick="loadCancelReview('+Number(id)+')">Actualizar estado</button></p></div></section>';
+ return out+(d.canWithdraw&&active&&!pending?'':'<p><button class="'+(active&&!pending?'primary':'small')+'" onclick="loadCancelReview('+Number(id)+')">Actualizar estado</button></p>')+'</div></section>';
 }
 async function loadCancelReview(id,notice='',error=''){
  const ref=returnRef(id),seq=++cancelReadSequence;
  cancelReviewPage={id:String(id),loading:true,data:null,notice,error};if(cancelActive(id))render();
  if(!ref){cancelReviewPage.loading=false;if(cancelActive(id))render();return}
  try{
-   const res=await fetch('/api/v1/orders/'+encodeURIComponent(id)+'/cancellation-review?token='+encodeURIComponent(ref.token),{cache:'no-store'});
+   const [res,order,fulfillment]=await Promise.all([
+    fetch('/api/v1/orders/'+encodeURIComponent(id)+'/cancellation-review?token='+encodeURIComponent(ref.token),{cache:'no-store'}),
+    readTrackingResource('orders',ref.id,ref.token,'order'),
+    readTrackingResource('fulfillments',ref.fulfillmentId,ref.fulfillmentToken,'fulfillment')
+   ]);
    const d=res.ok?await res.json():null;
    if(seq!==cancelReadSequence)return;
    const exact=d&&Object.hasOwn(d,'review')&&typeof d.canRequest==='boolean';
@@ -870,7 +936,7 @@ async function loadCancelReview(id,notice='',error=''){
      if(attempt&&d.review&&((attempt.action==='request'&&['REQUESTED','REVIEWING','RESOLVED_UNPAID','RESOLVED_CASH'].includes(d.review.status)&&d.review.reasonCode===attempt.reasonCode)||(attempt.action==='withdraw'&&d.review.id===attempt.reviewId&&['WITHDRAWN','RESOLVED_UNPAID','RESOLVED_CASH'].includes(d.review.status))))sessionStorage.removeItem(cancelKey(id));
      saveOrderRefs(orderRefs().map(o=>String(o.id)===String(id)&&o.token===ref.token?{...o,cancellationReviewStatus:d.review?.status||null}:o));
    }
-   cancelReviewPage={id:String(id),loading:false,data:exact?d:null,notice,error};
+   cancelReviewPage={id:String(id),loading:false,data:exact?d:null,detail:verifiedOrderDetail(ref,order,fulfillment),notice,error};
  }catch{if(seq!==cancelReadSequence)return;cancelReviewPage.loading=false;cancelReviewPage.error='Se interrumpió la consulta.'}
  if(cancelActive(id))render();
 }
@@ -1048,7 +1114,7 @@ function requestsView(){let list=requestsStore();if(!list.length)return '<sectio
 async function refreshRequests(){let list=requestsStore();if(!list.length)return;announce('Actualizando solicitudes');await Promise.all(list.map(async x=>{try{let r=await fetch('/api/v1/inquiries/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token));if(!r.ok)return;let j=await r.json();if(j.inquiry){x.status=j.inquiry.status;x.updatedAt=j.inquiry.updatedAt||x.updatedAt}}catch{}}));saveRequests(list);render();announce('Solicitudes actualizadas')}
 function marketView(){return '<section><div class="head"><div><div class="eyebrow">Más productos</div><h2>Explora la selección</h2><p>Productos publicados y disponibles en MR עדולם.</p></div></div>'+cards(products)+'</section>'}
 function simple(title,text){return '<div class="panel"><h2>'+title+'</h2><p>'+text+'</p></div>'}
-function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^cancel\/\d+$/.test(p)?cancelView(p.split('/')[1]):/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncNav(p);if(changed&&/^cancel\/\d+$/.test(p)){const id=p.split('/')[1];cancelReviewPage={id:null,loading:true};setTimeout(()=>{if(cancelActive(id))loadCancelReview(id)},0)}if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='orders'){orderVerification=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
+function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^cancel\/\d+$/.test(p)?cancelView(p.split('/')[1]):/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncNav(p);if(changed&&/^cancel\/\d+$/.test(p)){const id=p.split('/')[1];cancelReviewPage={id:null,loading:true};setTimeout(()=>{if(cancelActive(id))loadCancelReview(id)},0)}if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='orders'){orderVerification=new Map();verifiedOrderDetails=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}

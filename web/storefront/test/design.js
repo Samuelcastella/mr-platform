@@ -272,12 +272,17 @@ const run = code => vm.runInContext(code, context);
 
   // Pickup tracking uses server state and never invents readiness on a stale response.
   run("location.hash='#/orders';orderVerification=new Map();saveOrderRefs([{id:88,token:'order-88',orderNumber:'<img src=x>',status:'CONFIRMED',checkoutId:99,checkoutToken:'chk-99',paymentMethod:'CASH',paymentStatus:'PENDING',grandTotalMinor:3000,currency:'HNL',fulfillmentId:77,fulfillmentToken:'ful-77',fulfillmentType:'STORE_PICKUP',fulfillmentStatus:'PENDING'}])");
-  let orderState='CONFIRMED', deliveryState='PENDING', payState='PENDING', failDelivery=false, failPayment=false;
+  let orderState='CONFIRMED', deliveryState='PENDING', payState='PENDING', failDelivery=false, failPayment=false, failOrder=false;
+  run(`products.splice(0,products.length,{name:'Nombre vigente',price:990,variants:[{id:123,price:990}],image:'/api/v1/catalog-photos/11111111-1111-1111-1111-111111111111'},{name:'Foto externa',variants:[{id:234}],image:'https://third-party.example/track'})`);
+  const snapshot={id:88,orderNumber:'<img src=x>',currency:'HNL',subtotalMinor:6000,shippingTotalMinor:0,grandTotalMinor:6000,pickupLocationName:'Sede <DEMO>',items:[
+    {variantId:123,productName:'Nombre histórico <seguro>',variant:JSON.stringify({size:'10',color:'Negro'}),quantity:2,unitPriceMinor:3000,lineTotalMinor:6000,currency:'HNL'},
+    {variantId:234,productName:'Sin foto externa',variant:{},quantity:1,unitPriceMinor:0,lineTotalMinor:0,currency:'HNL'}
+  ]};
   let scheduled=0, trackingRequests=0;
   context.setTimeout=()=>{scheduled++};
   context.fetch=async url=>{
     if(url.includes('?token='))trackingRequests++;
-    if(url.includes('/orders/88?'))return {ok:true,json:async()=>({order:{id:88,orderNumber:'<img src=x>',status:orderState}})};
+    if(url.includes('/orders/88?'))return {ok:!failOrder,json:async()=>({order:{...snapshot,status:orderState}})};
     if(url.includes('/fulfillments/77?'))return {ok:!failDelivery,json:async()=>({fulfillment:{id:77,orderId:88,orderStatus:orderState,type:'STORE_PICKUP',status:deliveryState}})};
     if(url.includes('/checkouts/99?'))return {ok:!failPayment,json:async()=>({checkout:{id:99,orderId:88,amountMinor:3000,currency:'HNL',paymentMethod:'CASH',payment:{status:payState}}})};
     return {ok:false};
@@ -289,6 +294,21 @@ const run = code => vm.runInContext(code, context);
   assert.match(app.innerHTML,/Pedido recibido/);
   assert.match(app.innerHTML,/Espera a que esté listo/);
   assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  assert.match(app.innerHTML,/Nombre histórico &lt;seguro&gt;/);
+  assert.match(app.innerHTML,/Talla 10 · Color Negro/);
+  assert.match(app.innerHTML,/Cantidad: 2/);
+  assert.match(app.innerHTML,/Precio unitario: [^<]*30/);
+  assert.match(app.innerHTML,/Total del pedido<\/b><b>[^<]*60/);
+  assert.match(app.innerHTML,/Sede &lt;DEMO&gt;/);
+  assert.match(app.innerHTML,/catalog-photos\/11111111-1111-1111-1111-111111111111/);
+  assert.match(app.innerHTML,/Foto no disponible/);
+  assert.doesNotMatch(app.innerHTML,/Nombre vigente|990|third-party\.example/);
+  assert.doesNotMatch(run('localStorage.mrOrderRefs'),/Nombre histórico|pickupLocationName|items/);
+  failOrder=true;await run('refreshOrders()');
+  assert.match(app.innerHTML,/Actualiza el pedido para consultar los productos/);
+  assert.doesNotMatch(app.innerHTML,/Nombre histórico/);
+  failOrder=false;await run('refreshOrders()');
+  assert.match(run("orderDetailView({order:{id:88,status:'CONFIRMED'},fulfillment:null})"),/no tiene detalle de productos/);
   assert.doesNotMatch(app.innerHTML,/<img src=x>|order-88|chk-99|ful-77/);
   orderState='PROCESSING';deliveryState='PREPARING';
   await run('refreshOrders()');

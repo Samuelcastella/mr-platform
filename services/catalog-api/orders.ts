@@ -83,6 +83,11 @@ function requestHash(value: unknown) {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+function variantSnapshot(raw: unknown): Record<string, unknown> {
+  // PostgreSQL JSONB can be decoded as serialized JSON by Bun SQL.
+  if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { return {}; } }
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+}
 function mapOrder(row: any, items: any[] = [], reservations: any[] = []) {
   return {
     id: Number(row.id),
@@ -97,6 +102,7 @@ function mapOrder(row: any, items: any[] = [], reservations: any[] = []) {
     shippingTotalMinor: Number(row.shipping_total_minor),
     grandTotalMinor: Number(row.grand_total_minor),
     locationId: Number(row.location_id),
+    pickupLocationName: row.pickup_location_name || null,
     customer: {
       name: row.customer_name || null,
       phone: row.customer_phone || null
@@ -110,7 +116,7 @@ function mapOrder(row: any, items: any[] = [], reservations: any[] = []) {
       variantId: item.variant_id == null ? null : Number(item.variant_id),
       sku: item.sku_snapshot,
       productName: item.product_name_snapshot,
-      variant: item.variant_snapshot || {},
+      variant: variantSnapshot(item.variant_snapshot),
       quantity: Number(item.quantity),
       unitPriceMinor: Number(item.unit_price_minor),
       currency: item.currency,
@@ -134,6 +140,8 @@ async function loadOrder(db: DB, id: number) {
     SELECT id, order_number, public_token, channel, status, currency,
            subtotal_minor, discount_total_minor, tax_total_minor, shipping_total_minor, grand_total_minor,
            location_id, customer_name, customer_phone, cancellation_reason, created_at, updated_at,
+           (SELECT l.name FROM locations l WHERE l.id=orders.location_id AND l.type='store'
+              AND EXISTS (SELECT 1 FROM fulfillments f WHERE f.order_id=orders.id AND f.type='STORE_PICKUP')) AS pickup_location_name,
            (SELECT status FROM cancellation_reviews r WHERE r.order_id=orders.id ORDER BY id DESC LIMIT 1) AS cancellation_review_status
     FROM orders
     WHERE id = ${id}
