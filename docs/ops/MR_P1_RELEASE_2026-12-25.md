@@ -1,0 +1,5 @@
+# MR עדולם — publicación P1 autorizada
+
+Candidato exclusivamente P1 desde P0 71b2d9b27ed7ceb5fceeeeeb90605c629c0daf70. Integra #158, #160, #161, #162, #163; conserva pruebas de integración y relay TLS efímero ya verificados en #165. Excluye P2 #159, #164, #166 deliberadamente. Comparación de árboles con #165: sólo cambios P2 y documentación excluidos. Verificar CI exacta de este árbol antes de publicar.
+
+Propietario autorizó publicación P1 para iniciar pruebas iPhone. No autoriza transacciones, edición de catálogo/inventario/precios, envío de correo real ni devolución real. Mantener STAFF_RECOVERY_ENABLED y ENABLE_PAID_PICKUP_CANCELLATION apagados. Preservar backup cifrado, entornos independientes y control de despliegue API, luego Control Center/tienda. Validar GET de salud, catálogo, fotos y variantes y prueba cliente sin confirmar pedido. Si falla, volver a la versión P0 de aplicaciones mientras no se habiliten los flags, sin restaurar datos de forma automática. Verificación de compra piloto, roles y tarifas reales queda pendiente.

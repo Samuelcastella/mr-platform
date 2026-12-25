@@ -55,6 +55,11 @@ async function cashReport(db:DB,locationId:number,date:string){
    FROM return_cash_receipts r JOIN cash p ON p.id=r.payment_id
    JOIN return_cases rc ON rc.id=r.return_case_id AND rc.order_id=p.order_id CROSS JOIN bounds b
    WHERE r.currency='HNL' AND r.recorded_at>=b.starts AND r.recorded_at<b.ends
+   UNION ALL
+   SELECT r.id,r.amount_minor,r.recorded_at,r.disbursed_on,p.order_number,p.channel,'CANCEL-'||p.order_number
+   FROM cancellation_review_cash_receipts r JOIN cancellation_review_cash_authorizations a ON a.id=r.authorization_id
+   JOIN cash p ON p.id=a.payment_id AND p.order_id=a.order_id CROSS JOIN bounds b
+   WHERE r.currency='HNL' AND r.recorded_at>=b.starts AND r.recorded_at<b.ends
  ), records AS (
    SELECT CASE WHEN documented THEN 'CASH_RECEIVED' ELSE 'LEGACY_REVIEW' END AS kind,
      order_number AS reference,channel,amount_minor,paid_at AS registered_at,NULL::date AS disbursed_on
@@ -67,6 +72,9 @@ async function cashReport(db:DB,locationId:number,date:string){
    SELECT COUNT(*) AS n FROM return_cases rc JOIN cash p ON p.order_id=rc.order_id
    WHERE rc.status='COMPLETED' AND rc.requested_resolution='REFUND' AND rc.resolution_status='PENDING_HANDOFF'
    AND NOT EXISTS(SELECT 1 FROM return_cash_receipts r WHERE r.return_case_id=rc.id)
+ ), unresolved_cancellations AS (
+ SELECT COUNT(*) AS n FROM cancellation_review_cash_authorizations a JOIN cash p ON p.id=a.payment_id AND p.order_id=a.order_id
+ WHERE NOT EXISTS(SELECT 1 FROM cancellation_review_cash_receipts r WHERE r.authorization_id=a.id)
  ), missing AS (
    SELECT COUNT(*) AS n FROM cash p LEFT JOIN paid h ON h.payment_id=p.id WHERE p.status IN ('PAID','PARTIALLY_REFUNDED','REFUNDED') AND h.payment_id IS NULL
  )
@@ -82,7 +90,7 @@ async function cashReport(db:DB,locationId:number,date:string){
    COUNT(*)::text AS record_count,
    md5(COALESCE(string_agg(jsonb_build_array(kind,reference,channel,amount_minor::text,registered_at,disbursed_on)::text, '|' ORDER BY registered_at,kind,reference,amount_minor),'')) AS ledger_fingerprint,
    (SELECT n::text FROM pending) AS pending_count,(SELECT amount::text FROM pending) AS pending_minor,
-   (SELECT n::text FROM unresolved) AS unresolved_returns_count,(SELECT n::text FROM missing) AS missing_paid_history_count,
+   (SELECT n::text FROM unresolved) AS unresolved_returns_count,(SELECT n::text FROM unresolved_cancellations) AS unresolved_paid_cancellations_count,(SELECT n::text FROM missing) AS missing_paid_history_count,
    COALESCE((SELECT jsonb_agg(jsonb_build_object('kind',r.kind,'reference',r.reference,'channel',r.channel,'amountMinor',r.amount_minor::text,
      'registeredAt',r.registered_at,'disbursedOn',r.disbursed_on::text) ORDER BY r.registered_at DESC,r.reference)
      FROM (SELECT * FROM records ORDER BY registered_at DESC,reference LIMIT 50) r),'[]'::jsonb) AS records
@@ -92,7 +100,7 @@ async function cashReport(db:DB,locationId:number,date:string){
 
 const hash=(v:unknown)=>new Bun.CryptoHasher("sha256").update(JSON.stringify(v)).digest("hex");
 function reportSummary(r:any){
- return Object.fromEntries(["received_minor","refunded_minor","net_minor","review_minor","review_count","received_count","refund_count","refund_other_day_count","record_count","ledger_fingerprint","pending_count","pending_minor","unresolved_returns_count","missing_paid_history_count"].map(k=>[k,String(r[k])]));
+ return Object.fromEntries(["received_minor","refunded_minor","net_minor","review_minor","review_count","received_count","refund_count","refund_other_day_count","record_count","ledger_fingerprint","pending_count","pending_minor","unresolved_returns_count","unresolved_paid_cancellations_count","missing_paid_history_count"].map(k=>[k,String(r[k])]));
 }
 const digestReport=(r:any)=>hash(reportSummary(r));
 const amt=(v:unknown,signed=false)=>typeof v==="string"&&(signed?/^-?\d{1,15}$/:/^\d{1,15}$/).test(v)?BigInt(v):null;
@@ -147,7 +155,7 @@ export async function handleCashCountReview(req:Request,url:URL,db:DB){
    const report=await cashReport(tx,locationId,date),summary=reportSummary(report);
    if(digestReport(report)!==digest)return {error:"report_changed",status:409};
    const expected=opening+BigInt(summary.net_minor)+other,difference=counted-expected;
-   const requiresReview=difference!==0n||other!==0n||["review_count","refund_other_day_count","missing_paid_history_count","unresolved_returns_count"].some(k=>BigInt(summary[k])!==0n);
+   const requiresReview=difference!==0n||other!==0n||["review_count","refund_other_day_count","missing_paid_history_count","unresolved_returns_count","unresolved_paid_cancellations_count"].some(k=>BigInt(summary[k])!==0n);
    if((requiresReview||previousId!==null)&&!note)return {error:"note_required",status:400};
    const lim=9223372036854775807n;
    if(expected>lim||expected< -lim||difference>lim||difference< -lim)return {error:"amount_out_of_range",status:409};

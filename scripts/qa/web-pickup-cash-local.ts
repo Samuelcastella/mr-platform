@@ -127,8 +127,8 @@ try{
    try{
     const cert=join(dir,"cert.pem"),key=join(dir,"key.pem");
     assert.equal(Bun.spawnSync(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost","-addext","subjectAltName=IP:127.0.0.1,DNS:localhost","-keyout",key,"-out",cert],{stdout:"ignore",stderr:"ignore"}).exitCode,0);
-    relay=Bun.serve({hostname:"127.0.0.1",port:37894,tls:{key:Bun.file(key),cert:Bun.file(cert)},fetch(req){const u=new URL(req.url);return fetch(center+u.pathname+u.search,{method:req.method,headers:req.headers,body:req.body,redirect:"manual"})}});
-    const child=Bun.spawn({cmd:["node","scripts/qa/web-pickup-cash-browser.cjs"],env:{...e,MR_QA_WEB_CASH_EMAIL:cashier.email,MR_QA_WEB_CASH_PASSWORD:cashier.password,MR_QA_WEB_CASH_LOCATION:String(loc.id),MR_QA_WEB_CASH_ORDER:String(y.o.id),MR_QA_WEB_CASH_REFERENCE:"DEMO-BROWSER-"+crypto.randomUUID()},stdout:"inherit",stderr:"inherit"});
+    relay=Bun.serve({hostname:"127.0.0.1",port:0,tls:{key:Bun.file(key),cert:Bun.file(cert)},fetch(req){const u=new URL(req.url);return fetch(center+u.pathname+u.search,{method:req.method,headers:req.headers,body:req.body,redirect:"manual"})}});
+    const child=Bun.spawn({cmd:["node","scripts/qa/web-pickup-cash-browser.cjs"],env:{...e,MR_QA_WEB_CASH_ORIGIN:"https://127.0.0.1:"+relay.port,MR_QA_WEB_CASH_EMAIL:cashier.email,MR_QA_WEB_CASH_PASSWORD:cashier.password,MR_QA_WEB_CASH_LOCATION:String(loc.id),MR_QA_WEB_CASH_ORDER:String(y.o.id),MR_QA_WEB_CASH_REFERENCE:"DEMO-BROWSER-"+crypto.randomUUID()},stdout:"inherit",stderr:"inherit"});
     assert.equal(await child.exited,0);
    }finally{relay?.stop(true);rmSync(dir,{recursive:true,force:true})}
    const browserReport=await human("/v1/internal/reports/cash-log?locationId="+loc.id);assert.equal(browserReport.body.report.received_minor,"9000");assert.equal(browserReport.body.report.received_count,"3");

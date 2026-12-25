@@ -1,4 +1,5 @@
 import { workspaceScript } from "./workspace-script";
+import { recoveryPage, recoveryScript } from "./staff-recovery-page";
 import { catalogPhotoForm, photoBase64, photoPicker, photoScript } from "./catalog-photo-form";
 import { integrationBaseline } from "./integration-matrix";
 import { renderWorkspaceFlowMap } from "./workspace-flow-map";
@@ -517,7 +518,7 @@ async function cashLogPage(url:URL,session:Session){
   const reviewPanel='<section class="panel"><h2>Constancias de revisión</h2><p>La coincidencia numérica no demuestra un cierre físico o fiscal.</p>'+(latest&&latest.reportDigest!==r.body.reportDigest?'<p role="status">Los registros o pendientes cambiaron desde la última revisión. Es necesario cotejarlos de nuevo.</p>':'')+(reviewHistory||'<p>No hay constancias para esta fecha.</p>')+'</section>'+reviewForm;
   const rows=(Array.isArray(d.records)?d.records:[]).map((x:any)=>'<article class="item"><h3>'+esc(labels[x.kind]||x.kind)+' · '+esc(exactHnl(x.amountMinor))+'</h3><p>'+esc(x.reference)+' · '+esc(x.channel)+'</p><p class="meta">Registro: '+esc(new Date(x.registeredAt).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}))+(x.disbursedOn?' · Devolución informada: '+esc(x.disbursedOn):'')+'</p></article>').join("");
   const metrics='<section class="grid" aria-label="Movimientos del día"><div class="metric"><span>Entradas con constancia</span><b>'+esc(exactHnl(d.received_minor))+'</b><p>'+esc(d.received_count)+' registros</p></div><div class="metric"><span>Reembolsos con constancia</span><b>'+esc(exactHnl(d.refunded_minor))+'</b><p>'+esc(d.refund_count)+' registros</p></div><div class="metric"><span>Diferencia documentada</span><b>'+esc(exactHnl(d.net_minor))+'</b><p>No es saldo de caja física</p></div><div class="metric"><span>Histórico por revisar</span><b>'+esc(exactHnl(d.review_minor))+'</b><p>'+esc(d.review_count)+' registros excluidos de entradas</p></div></section>';
-  const pending='<section class="panel"><h2>Pendientes actuales (no históricos)</h2><p>Efectivo pendiente registrado: '+esc(exactHnl(d.pending_minor))+' · '+esc(d.pending_count)+' pagos. No constituye dinero recibido.</p><p>Devoluciones físicas sin constancia de reintegro: '+esc(d.unresolved_returns_count)+'</p><p>Pagos en estado cobrado sin evento PAID: '+esc(d.missing_paid_history_count)+'</p></section>';
+  const pending='<section class="panel"><h2>Pendientes actuales (no históricos)</h2><p>Efectivo pendiente registrado: '+esc(exactHnl(d.pending_minor))+' · '+esc(d.pending_count)+' pagos. No constituye dinero recibido.</p><p>Devoluciones físicas sin constancia de reintegro: '+esc(d.unresolved_returns_count)+ '</p><p>Cancelaciones previas a la entrega autorizadas sin constancia de devolución: '+esc(d.unresolved_paid_cancellations_count??'Por verificar')+'</p><p>Pagos en estado cobrado sin evento PAID: '+esc(d.missing_paid_history_count)+'</p></section>';
   return shell(title+'<p>Consulta operativa en lempiras. Registros de Honduras, no utilidad, facturación fiscal ni saldo físico de la caja. Solo se suman entradas con constancia explícita; los pagos históricos no verificados se separan.</p><section class="panel">'+form+'</section>'+metrics+'<p>Reembolsos registrados este día cuya fecha declarada de entrega fue otra: '+esc(d.refund_other_day_count)+'.</p>'+pending+reviewPanel+'<h2>Últimos 50 movimientos del día</h2><p>Total de registros: '+esc(d.record_count)+'. Los totales incluyen todos los registros elegibles.</p><section class="queue">'+(rows||'<div class="panel">No hay movimientos registrados para este día.</div>')+'</section>',session);
 }
 
@@ -1711,11 +1712,22 @@ async function cancellationReviewPage(url:URL,session:Session){
  const locs=Array.isArray(r.body.locations)?r.body.locations:[],rows=Array.isArray(r.body.data)?r.body.data:[];
  const options=locs.map((l:any)=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(r.body.locationId)?"selected":"")+'>'+esc(l.name)+'</option>').join("");
  const labels:Record<string,string>={CHANGED_MIND:"Cambió de decisión",CANNOT_PICK_UP:"No puede retirar",DELIVERY_CHANGE:"Cambio de entrega",ORDER_ERROR:"Error en pedido",OTHER:"Otro motivo"};
- const status:Record<string,string>={REQUESTED:"Pendiente de revisión",REVIEWING:"En revisión",WITHDRAWN:"Retirada por cliente",RESOLVED_UNPAID:"Cerrada sin cobro"};
+ const status:Record<string,string>={REQUESTED:"Pendiente de revisión",REVIEWING:"En revisión",WITHDRAWN:"Retirada por cliente",RESOLVED_UNPAID:"Cerrada sin cobro",RESOLVED_CASH:"Cerrada con devolución registrada"};
  const unpaidForm=(d:any)=>'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/resolve-unpaid" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><input type="hidden" name="amountMinor" value="'+Number(d.amountMinor)+'"><label>Referencia de verificación<input name="reference" minlength="3" maxlength="120" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Comprobé que no se recibió dinero, no se entregó la mercancía y revisé el importe '+esc(hnlMinor(d.amountMinor,d.currency))+'. Se liberará la reserva; no se registrará un reembolso.</label><button>Cerrar sin cobro</button></form>';
+ const cashForm=(d:any,record:boolean)=>{
+  const action=record?"record-cash":"authorize-cash",a=d.cashAuthorization;
+  const hidden=Object.entries({csrf:session.csrf,locationId:r.body.locationId,amountMinor:d.amountMinor,...(record?{authorizationId:a.id}:{})}).map(([k,v])=>'<input type="hidden" name="'+esc(k)+'" value="'+esc(v)+'">').join("");
+  return '<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/'+action+'" class="toolbar phone-form">'+hidden+'<label>'+ (record?'Referencia de constancia de efectivo devuelto':'Referencia de autorización')+'<input name="reference" minlength="3" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,79}" required></label>'+
+  (record?'<label>Fecha de devolución (Honduras)<input type="date" name="disbursedOn" required></label><label><input type="checkbox" name="disbursed" value="yes" required> Ya devolví personalmente el importe exacto de '+esc(hnlMinor(d.amountMinor,d.currency))+' en efectivo. No estoy solicitando un pago.</label>':'')+
+  '<label><input type="checkbox" name="confirmed" value="yes" required> '+(record?'Confirmo que la devolución ya ocurrió, el pedido sigue sin entregarse y corresponde a esta autorización. Se registrará la constancia y se liberará la reserva.':'Verifiqué el cobro, la reserva y que no se entregó la mercancía; autorizo la devolución del importe exacto '+esc(hnlMinor(d.amountMinor,d.currency))+' conforme a la decisión humana. El pedido seguirá en pausa; esta autorización no devuelve dinero.')+'</label><button>'+ (record?'Registrar efectivo ya devuelto':'Autorizar devolución manual')+'</button></form>';
+ };
+ const cashDetails=(d:any)=>d.cashReceipt?
+  '<p>Constancia #'+Number(d.cashReceipt.id)+' · Referencia: '+esc(d.cashReceipt.reference)+' · Fecha: '+esc(d.cashReceipt.disbursedOn)+'</p>':
+  d.cashAuthorization?'<p>Autorización #'+Number(d.cashAuthorization.id)+' · '+esc(d.cashAuthorization.reference)+'. La reserva sigue activa y no se ha registrado dinero devuelto. Si ya entregaste efectivo, no lo vuelvas a entregar: registra o consulta la misma constancia y contacta al responsable si no aparece.</p>'+(d.canRecordCash?cashForm(d,true):'<p>Falta otro operador autorizado para registrar el efectivo realmente devuelto.</p>'):
+  d.canAuthorizeCash?cashForm(d,false):"";
  const cards=rows.map((d:any)=>'<article id="cancel-review-'+Number(d.id)+'" class="item"><h2>'+esc(d.orderNumber)+'</h2><p>'+esc(status[d.status]||d.status)+' · '+esc(labels[d.reasonCode]||"Otro motivo")+'</p><p>Importe del pedido: '+esc(hnlMinor(d.amountMinor,d.currency))+' · Pago: '+esc(d.paymentStatus||"Sin registro")+' · Entrega: '+esc(d.fulfillmentStatus||"Sin registro")+'</p>'+
- (d.status==="REQUESTED"?'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/acknowledge" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><label><input type="checkbox" name="confirmed" value="yes" required> Revisaré el pago y el pedido; la pausa seguirá activa.</label><button>Iniciar revisión</button></form>':d.status==="REVIEWING"?'<p>Revisión registrada. Falta resolución autorizada; no cancelar, entregar ni reembolsar automáticamente.</p>'+(d.canResolveUnpaid?unpaidForm(d):""):d.status==="RESOLVED_UNPAID"?'<p>Pedido cancelado tras verificar ausencia de cobro. Reserva liberada; sin reembolso.</p>'+ (d.resolution?'<p>Constancia #'+Number(d.resolution.id)+' · Referencia: '+esc(d.resolution.reference)+'</p>':'<p>Constancia no disponible; consultar auditoría.</p>'):'<p>El cliente retiró la solicitud. Se reanudan los estados normales del pedido.</p>')+'</article>').join("");
- return html(shell(heading+opsNotice(url)+'<form method="get" action="/cancellation-reviews" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar solicitudes</button></form><section class="queue">'+(cards||'<p>'+(q?"No hay solicitudes registradas.":"Selecciona una ubicación.")+'</p>')+'</section>',session));
+ (d.status==="REQUESTED"?'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/acknowledge" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><label><input type="checkbox" name="confirmed" value="yes" required> Revisaré el pago y el pedido; la pausa seguirá activa.</label><button>Iniciar revisión</button></form>':d.status==="REVIEWING"?'<p>Revisión registrada. Falta resolución autorizada; no cancelar, entregar ni reembolsar automáticamente.</p>'+(d.canResolveUnpaid?unpaidForm(d):"")+cashDetails(d):d.status==="RESOLVED_CASH"?'<p>Cancelación completada después de registrar la devolución manual de efectivo. No hubo entrega física.</p>'+cashDetails(d):d.status==="RESOLVED_UNPAID"?'<p>Pedido cancelado tras verificar ausencia de cobro. Reserva liberada; sin reembolso.</p>'+ (d.resolution?'<p>Constancia #'+Number(d.resolution.id)+' · Referencia: '+esc(d.resolution.reference)+'</p>':'<p>Constancia no disponible; consultar auditoría.</p>'):'<p>El cliente retiró la solicitud. Se reanudan los estados normales del pedido.</p>')+'</article>').join("");
+ return html(shell(heading+opsNotice(url)+(url.searchParams.get('n')==='cash-unknown'?'<p role="alert">No se confirmó el registro de devolución. No devuelvas efectivo nuevamente. Verifica esta autorización y la constancia; si no coinciden, solicita conciliación manual.</p>':'')+'<form method="get" action="/cancellation-reviews" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar solicitudes</button></form><section class="queue">'+(cards||'<p>'+(q?"No hay solicitudes registradas.":"Selecciona una ubicación.")+'</p>')+'</section>',session));
 }
 
 async function webCashPage(url:URL,session:Session,id?:number){
@@ -2541,10 +2553,12 @@ async function catalogPage(url:URL,session:Session){
 
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const n=url.searchParams.get("n")||"";
-  const messages:any={created:"Producto creado.",updated:"Estado actualizado.",variant:"Variante agregada.",stock:"Stock actualizado.",image:"Imagen agregada.",photo:"No se pudo guardar la foto. Usa JPG, PNG o WebP de hasta 4 MB.",error:"No se pudo completar la acción."};
+  const messages:any={created:"Producto creado.",updated:"Estado actualizado.",variant:"Variante agregada.",stock:"Stock actualizado.",image:"Imagen agregada.",photo:"No se pudo guardar la foto. Usa JPG, PNG o WebP de hasta 4 MB.",description:"Descripción pública guardada.",descriptionConflict:"La ficha cambió. Revisa el texto actual antes de volver a guardar.",error:"No se pudo completar la acción."};
   const notice=messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 
+  const catalogPermissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
   const cards=rows.length?rows.map((p:any)=>{
+    const editPublicDescription=catalogPermissions.includes("catalog.write")&&(p.status!=="active"||catalogPermissions.includes("catalog.publish"));
     const variants=Array.isArray(p.variants)?p.variants:[];
     const images=Array.isArray(p.images)?p.images:[];
     const storedImage=images[0]?.url||"";
@@ -2569,6 +2583,16 @@ async function catalogPage(url:URL,session:Session){
         </form>
       </div>
       ${vars}
+      <details style="margin-top:12px"><summary>Descripción pública de ficha</summary>
+        ${editPublicDescription?`<form method="post" action="/catalog/products/${Number(p.id)}/public-description" class="toolbar" style="margin-top:10px">
+          <input type="hidden" name="csrf" value="${esc(session.csrf)}">
+          <input type="hidden" name="expectedPublicDescriptionEncoded" value="${esc(encodeURIComponent(p.public_description||""))}">
+          <label>Texto visible para clientes<textarea name="publicDescription" maxlength="1200" rows="4">${esc(p.public_description||"")}</textarea></label>
+          <p class="meta">Describe sólo datos reales: condición, medidas o detalles que hayas comprobado. Vacío elimina la descripción pública; no cambia precio, fotos ni inventario.</p>
+          <label><input type="checkbox" name="confirmed" value="yes" required> Confirmo la descripción para mostrarse públicamente si el producto está publicado.</label>
+          <button>Guardar descripción pública</button>
+        </form>`:`<p>${esc(p.public_description||"Sin descripción pública")}</p><p class="meta">Tu rol no permite editar esta ficha publicada.</p>`}
+      </details>
       <details style="margin-top:12px"><summary>Clasificación comercial</summary>
         <form method="post" action="/catalog/products/${Number(p.id)}/classification" class="toolbar" style="margin-top:10px">
           <input type="hidden" name="csrf" value="${esc(session.csrf)}">
@@ -2620,6 +2644,8 @@ async function catalogPage(url:URL,session:Session){
         <label>Nombre<input name="name" required maxlength="180"></label>
         <label>Categoría<input name="category" maxlength="120"></label>
         <label>Marca<input name="brand" maxlength="120" value="MR עדולם"></label>
+        <label>Descripción pública (opcional)<textarea name="publicDescription" maxlength="1200" rows="3"></textarea></label>
+        <label><input type="checkbox" name="publicDescriptionConfirmed" value="yes"> Confirmo que el texto podrá mostrarse a clientes.</label>
         <label>Modelo comercial<select name="commercialModel" required><option value="" selected disabled>Seleccionar</option><option value="third_party">Third party</option><option value="curated">Curated</option><option value="private_label">Private label</option><option value="owned">Owned</option></select></label>
         <label>Condición<select name="defaultCondition" required><option value="" selected disabled>Seleccionar</option><option value="new">Nuevo</option><option value="second_hand">Segunda mano</option><option value="refurbished">Reacondicionado</option></select></label>
         <label>Estado<select name="status"><option value="draft">Borrador</option><option value="active">Publicar ahora</option></select></label>
@@ -2823,11 +2849,38 @@ Bun.serve({
       return redirect("/vendor/catalog?n="+(result.response?.ok?"submitted":"error"));
     }
 
+    if(url.pathname==="/recover-password"||url.pathname==="/recover-password.js"){
+      const origin = Bun.env.STAFF_RECOVERY_ORIGIN;
+      if(Bun.env.STAFF_RECOVERY_ENABLED!=="true"||!origin) return json({error:"not_found"},404);
+      if(req.method==="GET"){
+        if(url.pathname==="/recover-password") return html(recoveryPage(css));
+        return new Response(recoveryScript,{headers:securityHeaders({
+          "content-type":"text/javascript; charset=utf-8","cache-control":"no-store"
+        })});
+      }
+      if(url.pathname!=="/recover-password"||req.method!=="POST") return json({error:"method_not_allowed"},405);
+      if(req.headers.get("origin")!==origin) return json({error:"origin_required"},403);
+      const length = Number(req.headers.get("content-length"));
+      if(!Number.isInteger(length)||length<1||length>8192||
+        req.headers.get("content-type")?.split(";")[0]!=="application/json"){
+        return json({error:"invalid_request"},400);
+      }
+      let body:any;
+      try{body=await req.json();}catch{return json({error:"invalid_request"},400);}
+      const result=await api("/v1/auth/recover-password",{method:"POST",body:{
+        token:body?.token,password:body?.password
+      }});
+      if(result.response?.ok)return json({ok:true});
+      const status=result.response?.status===400?400:result.response?.status===429?429:503;
+      return json({error:"recovery_unavailable"},status);
+    }
+
     if(url.pathname==="/login"&&req.method==="GET"){
       const existing=await readSession(req);
       if(existing)return redirect("/");
       const created=url.searchParams.get("created")==="1";
-      return html(loginPage(created?"Administrador creado. Inicia sesión con tu correo y contraseña.":""));
+      return html(loginPage(created?"Administrador creado. Inicia sesión con tu correo y contraseña.":
+        url.searchParams.get("recovered")==="1"?"Si acabas de cambiar tu contraseña, ya puedes iniciar sesión con la nueva.":""));
     }
 
     if(url.pathname==="/login"&&req.method==="POST"){
@@ -3050,6 +3103,17 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
     if(url.pathname==="/vendor-review"&&req.method==="GET")return html(await vendorReviewPage(url,session));
     if(url.pathname==="/purchases"&&req.method==="GET")return html(await purchasesPage(url,session));
     if(url.pathname==="/cancellation-reviews"&&req.method==="GET")return cancellationReviewPage(url,session);
+    const paidResolutionMatch=url.pathname.match(/^\/cancellation-reviews\/(\d+)\/(authorize-cash|record-cash)$/);
+    if(paidResolutionMatch&&req.method==="POST"){
+      const fd=await req.formData(),record=paidResolutionMatch[2]==="record-cash";
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes"||(record&&fd.get("disbursed")!=="yes"))return html("Solicitud inválida",403);
+      const id=Number(paidResolutionMatch[1]),locationId=Number(fd.get("locationId"));
+      const r=await api("/v1/internal/cancellation-reviews/"+id+"/"+paidResolutionMatch[2],{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,body:{
+        confirmed:true,amountMinor:Number(fd.get("amountMinor")),currency:"HNL",reference:String(fd.get("reference")||"").trim(),
+        ...(record?{authorizationId:Number(fd.get("authorizationId")),disbursed:true,disbursedOn:String(fd.get("disbursedOn")||"")}:{})
+      }});
+      return redirect("/cancellation-reviews?locationId="+locationId+"&n="+(r.response?.ok&&(r.body?.authorization||r.body?.receipt)?"action":record?"cash-unknown":"error"));
+    }
     const unpaidResolutionMatch=url.pathname.match(/^\/cancellation-reviews\/(\d+)\/resolve-unpaid$/);
     if(unpaidResolutionMatch&&req.method==="POST"){
       const fd=await req.formData();
@@ -3798,6 +3862,8 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
           name:String(fd.get("name")||"").trim(),
           category:String(fd.get("category")||"").trim(),
           brand:String(fd.get("brand")||"").trim(),
+          publicDescription:String(fd.get("publicDescription")||""),
+          publicDescriptionConfirmed:fd.get("publicDescriptionConfirmed")==="yes",
           commercialModel:String(fd.get("commercialModel")||"").trim(),
           defaultCondition:String(fd.get("defaultCondition")||"").trim(),
           imageUrl:String(fd.get("imageUrl")||"").trim()||null,
@@ -3814,6 +3880,19 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         }
       });
       return redirect("/catalog?n="+(result.body?.error==="invalid_photo"?"photo":catalogResult(result,"created")));
+    }
+
+    const publicDescriptionMatch=url.pathname.match(/^\/catalog\/products\/(\d+)\/public-description$/);
+    if(publicDescriptionMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      let prior:string|null;
+      try{if(!fd.has("expectedPublicDescriptionEncoded"))return html("Solicitud inválida",403);prior=decodeURIComponent(String(fd.get("expectedPublicDescriptionEncoded")||""))||null}catch{return html("Solicitud inválida",403)}
+      const result=await api("/v1/internal/catalog/products/"+Number(publicDescriptionMatch[1])+"/public-description",{
+        method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{confirmed:true,publicDescription:String(fd.get("publicDescription")||""),expectedPublicDescription:prior}
+      });
+      return redirect("/catalog?n="+(result.body?.error==="public_description_conflict"?"descriptionConflict":result.response?.ok&&result.body?.product?"description":"error"));
     }
 
     const cps=url.pathname.match(/^\/catalog\/products\/(\d+)\/status$/);

@@ -1,6 +1,7 @@
 const assert=require("node:assert/strict");
 const {chromium,webkit}=require("playwright");
-const origin="https://127.0.0.1:37894";
+const origin=process.env.MR_QA_WEB_CASH_ORIGIN;
+assert.match(origin||"", /^https:\/\/127\.0\.0\.1:[0-9]{1,5}$/,"Local TLS relay only");
 (async()=>{
  const kind=process.env.MR_QA_BROWSER||"webkit";
  const browser=await (kind==="chromium"?chromium:webkit).launch({headless:true,...(kind==="chromium"&&process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
