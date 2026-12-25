@@ -1,3 +1,4 @@
+import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry } from "./more-units-inquiries";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
 import { handleCredit } from "./credit-routes";
@@ -161,6 +162,7 @@ ON public_inquiries(public_token) WHERE public_token IS NOT NULL`;
 await db`
 CREATE INDEX IF NOT EXISTS idx_public_inquiries_status_created
 ON public_inquiries(status, created_at DESC)`;
+await ensureMoreUnitsInquirySchema(db);
 
 await db`
 CREATE TABLE IF NOT EXISTS public_events (
@@ -458,6 +460,9 @@ const server=Bun.serve({
       if (contact.length < 4) return json({ error: "contact_required" }, 400);
       if (countryCode && !/^[A-Z]{2}$/.test(countryCode)) return json({ error: "invalid_country" }, 400);
 
+      if (body.moreUnits !== undefined) {
+        return submitMoreUnitsInquiry(req, db, {kind,name,contact,countryCode,productId,message}, body.moreUnits);
+      }
       const publicToken = crypto.randomUUID();
       const rows = await db`
         INSERT INTO public_inquiries

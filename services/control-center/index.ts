@@ -426,6 +426,8 @@ async function dashboard(url:URL,session:Session){
     <article class="item">
       <div class="item-head"><div><span class="pill ${Number(r.priority)>=2?"high":""}">${esc(labels[r.kind]||r.kind)}</span><h3>#${r.id} · ${esc(r.name)}</h3><div class="meta">${esc(r.contact)} · ${esc(r.country_code||"Sin país")} · ${new Date(r.created_at).toLocaleString("es-HN")}${r.product_name?" · "+esc(r.product_name):""}</div></div><span class="pill">${esc(labels[r.status]||r.status)}</span></div>
       <div class="message">${esc(r.message||"Sin mensaje")}</div>
+      ${r.more_units?.quantityMeaning==="total_requested"?`<div class="suggest"><b>Solicitud de cantidad total: ${Number(r.more_units.totalQuantity)} unidades</b><br>${esc(r.more_units.productName)} · SKU ${esc(r.more_units.sku)} · Talla ${esc(r.more_units.size||"—")} · Color ${esc(r.more_units.color||"—")}<br>${r.status==="new"?"Respuesta pendiente. ":""}Contacto autorizado solamente para esta solicitud; no es un pedido ni confirma stock, precio o plazo.</div>`:""}
+
       <div class="suggest"><b>Acción sugerida:</b> ${esc(suggestedAction(r.kind))}</div>
       <details><summary class="meta">Datos estructurados</summary><pre class="meta">${esc(JSON.stringify(r.metadata||{},null,2))}</pre></details>
       ${(historyBy.get(Number(r.id))||[]).length?`<details><summary class="meta">Historial interno</summary>${(historyBy.get(Number(r.id))||[]).map((h:any)=>`<div class="meta" style="padding:6px 0;border-bottom:1px solid #eee5d9"><b>${esc(h.actor)}</b> · ${esc(labels[h.from_status]||h.from_status||"—")} → ${esc(labels[h.to_status]||h.to_status||"—")} · ${new Date(h.created_at).toLocaleString("es-HN")}${h.note?`<br>${esc(h.note)}`:""}</div>`).join("")}</details>`:""}

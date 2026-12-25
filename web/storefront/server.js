@@ -80,7 +80,7 @@ http.createServer(async (req, res) => {
       let body;
       if (canSubmitInquiry || canSubmitEvent || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) {
         headers['content-type'] = 'application/json';
-        if ((canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) && req.headers['idempotency-key']) headers['idempotency-key'] = String(req.headers['idempotency-key']).slice(0, 128);
+        if ((canSubmitInquiry || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) && req.headers['idempotency-key']) headers['idempotency-key'] = String(req.headers['idempotency-key']).slice(0, 128);
         const chunks = [];
         let total = 0;
         const limit = (canSubmitOrder || canSubmitCheckout || canSubmitFulfillment) ? 32768 : 16384;

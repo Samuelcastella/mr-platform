@@ -1,3 +1,4 @@
+import { decodeMoreUnits } from "./more-units-inquiries";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
 
 const json = (body: unknown, status = 200) =>
@@ -152,7 +153,7 @@ export async function handleInternal(
     const inquiries = await db`
       SELECT
         i.id, i.kind, i.name, i.contact, i.country_code, i.product_id,
-        i.message, i.metadata, i.status, i.priority, i.assigned_to,
+        i.message, i.metadata, i.more_units::text AS more_units, i.status, i.priority, i.assigned_to,
         i.internal_notes, i.created_at, i.updated_at,
         p.name AS product_name
       FROM public_inquiries i
@@ -177,7 +178,7 @@ export async function handleInternal(
       history,
       opportunitySummary: opportunitySummary[0],
       opportunities,
-      inquiries
+      inquiries: inquiries.map((row: any) => ({ ...row, more_units: decodeMoreUnits(row.more_units) }))
     });
   }
 
@@ -228,7 +229,7 @@ export async function handleInternal(
     const rows = await db`
       SELECT
         i.id, i.kind, i.name, i.contact, i.country_code, i.product_id,
-        i.message, i.metadata, i.status, i.priority, i.assigned_to,
+        i.message, i.metadata, i.more_units::text AS more_units, i.status, i.priority, i.assigned_to,
         i.internal_notes, i.created_at, i.updated_at,
         p.name AS product_name, p.slug AS product_slug
       FROM public_inquiries i
@@ -243,7 +244,7 @@ export async function handleInternal(
         )
       ORDER BY i.priority DESC, i.created_at DESC
       LIMIT 100`;
-    return json({ data: rows });
+    return json({ data: rows.map((row: any) => ({ ...row, more_units: decodeMoreUnits(row.more_units) })) });
   }
 
   const opportunityMatch = url.pathname.match(
