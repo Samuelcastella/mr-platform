@@ -60,7 +60,7 @@ const origin="http://127.0.0.1:37892";
   await p.getByRole("button",{name:"Revisar pedido"}).click();await p.getByRole("heading",{name:"Confirma tu pedido"}).waitFor();
   assert.match(await p.getByRole("heading",{name:/Total a confirmar/}).innerText(),/30/);
   assert.equal(orderPosts,0);allowDemoCheckout=true;
-  await p.getByRole("button",{name:"Crear orden, entrega y checkout"}).click();
+  await p.locator("#deliveryReviewConfirm").check();await p.getByRole("button",{name:"Confirmar pedido"}).click();
   await p.getByRole("button",{name:"Reanudar pedido"}).waitFor();assert(lost);
   await p.reload();await p.getByRole("button",{name:"Reanudar pedido"}).click();
   await p.getByText("Pedido recibido",{exact:true}).first().waitFor();

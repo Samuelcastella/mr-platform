@@ -21,7 +21,7 @@ const origin="http://127.0.0.1:37892",baseline=process.env.MR_QA_BASELINE==="1";
  const quote=p=>p.locator("#deliveryQuote");
  const waitQuote=(p,re)=>p.waitForFunction(re=>new RegExp(re).test(document.querySelector("#deliveryQuote")?.textContent||""),re.source);
  const review=async p=>{await p.getByRole("button",{name:"Revisar pedido"}).click();await p.getByRole("heading",{name:"Confirma tu pedido",exact:true}).waitFor()};
- const confirm=p=>p.getByRole("button",{name:"Crear orden, entrega y checkout"}).click();
+ const confirm=async p=>{if(!baseline)await p.locator("#deliveryReviewConfirm").check();await p.getByRole("button",{name:baseline?"Crear orden, entrega y checkout":"Confirmar pedido"}).click()};
  const success=p=>p.getByRole("heading",{name:"Pedido recibido",exact:true}).waitFor();
  try{
   const {p,context}=await setup("DEMO carrera");let release,received;const hold=new Promise(r=>release=r),started=new Promise(r=>received=r);
@@ -34,7 +34,31 @@ const origin="http://127.0.0.1:37892",baseline=process.env.MR_QA_BASELINE==="1";
   assert.match(seen,baseline?/60/:/120/);
   await review(p);
   const summary=await p.locator("#app").innerText();assert.match(summary,baseline?/60/:/620/);
-  if(!baseline)assert.match(summary,/Total a confirmar/);
+  if(!baseline){
+   assert.match(summary,/Total a confirmar/);assert.match(summary,/Departamento:\s*Francisco Morazán/);
+   assert.match(summary,/Dirección:\s*Dirección DEMO/);assert.match(summary,/Referencia:\s*Referencia DEMO/);
+   assert.equal(await p.locator("#confirmOrderButton").isDisabled(),true);
+   let orderPostsBeforeReview=0;await p.route("**/api/v1/orders",r=>{if(r.request().method()==="POST")orderPostsBeforeReview++;return r.continue()});
+   await p.evaluate(()=>confirmOrder());assert.equal(orderPostsBeforeReview,0);
+   await p.locator("#deliveryReviewConfirm").check();assert.equal(await p.locator("#confirmOrderButton").isDisabled(),false);
+   await p.getByRole("button",{name:"Editar datos y entrega"}).click();
+   assert.equal(await p.locator("#delivery").inputValue(),"Entrega a domicilio");
+   assert.equal(await p.locator("#department").inputValue(),"Francisco Morazán");
+   assert.equal(await p.locator("#address").inputValue(),"Dirección DEMO");
+   assert.equal(await p.locator("#reference").inputValue(),"Referencia DEMO");
+   await p.locator("#address").fill("Dirección DEMO corregida");
+   await p.locator("#reference").fill("Referencia DEMO corregida");
+   await waitQuote(p,/120/);await review(p);
+   assert.match(await p.locator("#app").innerText(),/Dirección DEMO corregida/);
+   assert.match(await p.locator("#app").innerText(),/Referencia DEMO corregida/);
+   assert.equal(await p.locator("#deliveryReviewConfirm").isChecked(),false);
+   assert.equal(await p.locator("#confirmOrderButton").isDisabled(),true);
+   assert.equal(orderPostsBeforeReview,0);
+   await p.route("**/api/v1/fulfillments",r=>{if(r.request().method()==="POST"){
+    const body=r.request().postDataJSON();assert.equal(body.addressLine,"Dirección DEMO corregida");assert.equal(body.addressReference,"Referencia DEMO corregida");assert.equal(body.department,"Francisco Morazán");
+   }return r.continue()});
+   console.log("PASS: revisión obligatoria y edición conserva datos, recotiza y confirma destino corregido");
+  }
   if(!baseline){let checked=false;await p.route("**/api/v1/checkouts",async r=>{
    if(r.request().method()==="POST"&&!checked){checked=true;const body=r.request().postDataJSON();
     const reject=await r.fetch({headers:{...r.request().headers(),"idempotency-key":"DEMO-expected-amount-test"},postData:{...body,expectedAmountMinor:56000}});
@@ -43,8 +67,11 @@ const origin="http://127.0.0.1:37892",baseline=process.env.MR_QA_BASELINE==="1";
   });await confirm(p);await success(p);assert.ok(checked)}else{await confirm(p);await success(p)}
   await context.close();
   const second=await setup("DEMO retiro");await second.p.locator("#department").selectOption("Cortés");await waitQuote(second.p,/60/);
-  await second.p.locator("#delivery").selectOption("Retiro en tienda");await review(second.p);const pickup=await second.p.locator("#app").innerText();
+  await second.p.locator("#delivery").selectOption("Retiro en tienda");
+  if(!baseline){assert.equal(await second.p.locator("#addressFields").isVisible(),false);assert.equal(await second.p.locator("#address").isDisabled(),true)}
+  await review(second.p);const pickup=await second.p.locator("#app").innerText();
   assert.equal(pickup.includes("Dirección DEMO"),baseline);
+  if(!baseline){assert.match(pickup,/No se enviará a domicilio/);assert.equal(await second.p.locator("#confirmOrderButton").isDisabled(),true)}
   if(!baseline)await second.p.route("**/api/v1/fulfillments",r=>r.request().method()==="POST"?r.continue({postData:JSON.stringify({...r.request().postDataJSON(),department:"Cortés",municipality:"Municipio DEMO",addressLine:"Dirección DEMO",addressReference:"Referencia DEMO"})}):r.continue());
   await confirm(second.p);await success(second.p);await second.context.close();
   const third=await setup("DEMO tarifa cambia");await third.p.locator("#department").selectOption("Francisco Morazán");await waitQuote(third.p,/120/);await review(third.p);

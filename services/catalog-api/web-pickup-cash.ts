@@ -1,3 +1,4 @@
+import {expirePickupHoldInTx,pickupHoldView} from "./pickup-holds";
 import {auditActor,permissionAllowed,readStaffSession,requireStaffPermission,writeAuditEvent} from "./auth";
 type DB=any;
 const json=(b:unknown,status=200)=>Response.json(b,{status,headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});
@@ -55,6 +56,7 @@ function detail(r:any,can:boolean){
   pickupStatus:r.fulfillment_status,paymentStatus:r.payment_status,expectedAmountMinor:Number(r.grand_total_minor),currency:r.currency,
   canRecord:can&&canRecord(r),cancellationReviewActive:r.cancellation_review_active===true,receipt,needsReview:!eligible(r)||(receipt?!receiptIntact(r):!canRecord(r))};
 }
+async function withHold(db:DB,r:any,can:boolean){const d=detail(r,can),pickupHold=await pickupHoldView(db,Number(r.id));return {...d,canRecord:d.canRecord&&!(pickupHold&&["DUE","REVIEW"].includes(pickupHold.state)),pickupHold}}
 export async function handleWebPickupCash(req:Request,url:URL,db:DB){
  const base="/v1/internal/web-pickup-cash";
  if(url.pathname===base){
@@ -67,7 +69,7 @@ export async function handleWebPickupCash(req:Request,url:URL,db:DB){
   const loc=Number(raw);if(!locations.some((l:any)=>Number(l.id)===loc))return json({error:"forbidden"},403);
   // Queue pending first; already recorded receipts remain findable for readback.
   const rows=await snapshots(db,null,loc);
-  const data=rows.map((r:any)=>detail(r,permissionAllowed(actor.grants,confirmPerm,loc)));
+  const data=await Promise.all(rows.map(async(r:any)=>withHold(db,r,permissionAllowed(actor.grants,confirmPerm,loc))));
   return json({locations,data,locationId:loc});
  }
  const match=url.pathname.match(/^\/v1\/internal\/web-pickup-cash\/(\d+)$/);if(!match)return null;
@@ -80,7 +82,7 @@ export async function handleWebPickupCash(req:Request,url:URL,db:DB){
  const auth=await requireStaffPermission(req,db,"orders.read",{locationId,requireCsrf:req.method==="POST"});if(!auth.ok)return auth.response;
  const can=(p:string)=>permissionAllowed(auth.actor.grants,p,locationId);
  if(!can("payments.read")||(req.method==="POST"&&!can(confirmPerm)))return json({error:"forbidden"},403);
- if(req.method==="GET"){const r=await snapshot(db,id);return r&&r.method==="CASH"?json(detail(r,can(confirmPerm))):json({error:"not_found"},404)}
+ if(req.method==="GET"){const r=await snapshot(db,id);return r&&r.method==="CASH"?json(await withHold(db,r,can(confirmPerm))):json({error:"not_found"},404)}
  if(Number(req.headers.get("content-length")||0)>8192)return json({error:"payload_too_large"},413);
  let b:any;try{b=await req.json()}catch{return json({error:"invalid_json"},400)}
  const reference=typeof b?.reference==="string"?b.reference.trim().toUpperCase():"";
@@ -89,6 +91,7 @@ export async function handleWebPickupCash(req:Request,url:URL,db:DB){
  const result=await db.begin(async(tx:DB)=>{
    const [order]=await tx`SELECT id,location_id FROM orders WHERE id=${id} FOR UPDATE`;
    if(!order||Number(order.location_id)!==locationId)return {error:"not_found",status:404};
+   const hold=await expirePickupHoldInTx(tx,id);if(hold!=="not_due")return {error:hold==="expired"?"pickup_hold_expired":"pickup_hold_requires_review",status:409};
    const r=await snapshot(tx,id);if(!r||!eligible(r))return {error:"action_not_available",status:409};
    if(r.receipt_id&&!receiptIntact(r))return {error:"payment_reconciliation_required",status:409};
    if(r.receipt_id)return Number(r.receipt_amount)===b.amountMinor&&r.receipt_reference===reference
@@ -110,5 +113,5 @@ export async function handleWebPickupCash(req:Request,url:URL,db:DB){
    return {ok:true,replayed:false};
  }).catch(()=>({error:"payment_reconciliation_required",status:409}));
  if(result.error)return json(result,result.status||409);
- const r=await snapshot(db,id);return json({...detail(r,can(confirmPerm)),replayed:result.replayed},result.replayed?200:201);
+ const r=await snapshot(db,id);return json({...await withHold(db,r,can(confirmPerm)),replayed:result.replayed},result.replayed?200:201);
 }

@@ -1,3 +1,5 @@
+import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,sweepPickupHolds} from "./pickup-holds";
+import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry } from "./more-units-inquiries";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
 import { handleCredit } from "./credit-routes";
@@ -161,6 +163,7 @@ ON public_inquiries(public_token) WHERE public_token IS NOT NULL`;
 await db`
 CREATE INDEX IF NOT EXISTS idx_public_inquiries_status_created
 ON public_inquiries(status, created_at DESC)`;
+await ensureMoreUnitsInquirySchema(db);
 
 await db`
 CREATE TABLE IF NOT EXISTS public_events (
@@ -192,6 +195,7 @@ await ensureReturnsSchema(db);
 await ensureReturnCashSchema(db);
 await ensureCashCountSchema(db);
 await ensurePaidCancellationSchema(db);
+await ensurePickupHoldSchema(db);
 await ensureInventoryAdjustmentsSchema(db);
 await ensureHealthDeskSchema(db);
 await ensureSellerFoundationSchema(db);
@@ -401,6 +405,7 @@ const server=Bun.serve({
     const phonePickupResponse = await handlePhonePickup(req, url, db, clean);
     if (phonePickupResponse) return phonePickupResponse;
 
+    const pickupHoldResponse=await handlePickupHoldQueue(req,url,db);if(pickupHoldResponse)return pickupHoldResponse;
     const orderResponse = await handleOrders(req, url, db, clean);
     if (orderResponse) return orderResponse;
 
@@ -427,7 +432,7 @@ const server=Bun.serve({
     const internalResponse = await handleInternal(req, url, db, clean);
     if (internalResponse) return internalResponse;
 
-    if (url.pathname === "/v1/inquiries" && req.method === "POST") {
+    if ((url.pathname === "/v1/inquiries" || url.pathname === "/v1/inquiries/more-units") && req.method === "POST") {
       const length = Number(req.headers.get("content-length") || 0);
       if (length > 16384) return json({ error: "payload_too_large" }, 413);
 
@@ -458,6 +463,10 @@ const server=Bun.serve({
       if (contact.length < 4) return json({ error: "contact_required" }, 400);
       if (countryCode && !/^[A-Z]{2}$/.test(countryCode)) return json({ error: "invalid_country" }, 400);
 
+      if (url.pathname === "/v1/inquiries/more-units") {
+        return submitMoreUnitsInquiry(req, db, {kind,name,contact,countryCode,productId,message}, body.moreUnits);
+      }
+      if (body.moreUnits !== undefined) return json({error:"use_quantity_request_endpoint"},400);
       const publicToken = crypto.randomUUID();
       const rows = await db`
         INSERT INTO public_inquiries
@@ -528,7 +537,7 @@ const server=Bun.serve({
       return json({ ok: true }, 201);
     }
 
-    if (url.pathname === "/v1/inquiries" || url.pathname === "/v1/events") {
+    if (url.pathname === "/v1/inquiries" || url.pathname === "/v1/inquiries/more-units" || url.pathname === "/v1/events") {
       return json({ error: "method_not_allowed" }, 405);
     }
 
@@ -549,6 +558,11 @@ try{
   await initializeSchema();
   startupState="ready";
   console.info("catalog_startup_ready");
+  if(pickupHoldPolicyActive()){
+    let sweeping=false;
+    const timer=setInterval(async()=>{if(sweeping)return;sweeping=true;try{await sweepPickupHolds(db)}catch{console.warn("pickup_hold_sweep_failed")}finally{sweeping=false}},60000);
+    timer.unref();
+  }
 }catch(error){
   startupState="failed";
   console.error("catalog_startup_failed",JSON.stringify({code:safeDbCode(error)}));
