@@ -259,9 +259,12 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
   if (!METHODS.has(paymentMethod)) return json({ error: "invalid_payment_method" }, 400);
 
   // Optional optimistic precondition for the new storefront, never a client-defined price.
-  const expectedAmountMinor=body?.expectedAmountMinor;
-  if(expectedAmountMinor!==undefined&&(!Number.isSafeInteger(expectedAmountMinor)||expectedAmountMinor<0))
-    return json({error:"invalid_expected_amount"},400);
+  const expected=body?.expectedAmountMinor,reviewed=body?.reviewedTotalMinor;
+  if(expected!==undefined&&(!Number.isSafeInteger(expected)||expected<0))return json({error:"invalid_expected_amount"},400);
+  if(reviewed!==undefined&&(!Number.isSafeInteger(reviewed)||reviewed<0))return json({error:"invalid_review_total"},400);
+  if(expected!==undefined&&reviewed!==undefined&&expected!==reviewed)return json({error:"conflicting_review_totals"},400);
+  // #157 alias uses the same canonical precondition/hash as #156; legacy clients omit both.
+  const expectedAmountMinor=expected??reviewed;
   const normalized = { orderId, orderToken, paymentMethod, evidence,
     ...(expectedAmountMinor===undefined?{}:{expectedAmountMinor}) };
   const hash = requestHash(normalized);
@@ -314,7 +317,7 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
       }
 
       if(expectedAmountMinor!==undefined&&Number(order.grand_total_minor)!==expectedAmountMinor)
-        return {error:"checkout_amount_changed",status:409};
+        return {error:expected===undefined&&reviewed!==undefined?"review_total_changed":"checkout_amount_changed",status:409};
       if (order.status === "PENDING_CONFIRMATION") {
         if(await expireOrderIfDueInTx(tx,orderId))return {error:"reservation_expired",status:409};
         const activeReservations = await tx`

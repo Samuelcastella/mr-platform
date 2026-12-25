@@ -125,7 +125,7 @@ async function ensureCodCollection(tx: DB, fulfillmentId: number, orderId: numbe
 async function loadFulfillment(db: DB, id: number) {
   const rows = await db`
     SELECT
-      f.id, f.public_token, f.order_id, o.order_number, o.status AS order_status,
+      f.id, f.public_token, f.order_id, o.order_number, o.status AS order_status,o.grand_total_minor,
       f.type, f.status, f.provider, f.tracking_reference,
       f.department, f.municipality, f.address_line, f.address_reference,
       f.recipient_name, f.recipient_phone,
@@ -159,6 +159,7 @@ async function loadFulfillment(db: DB, id: number) {
     orderId: Number(row.order_id),
     orderNumber: row.order_number,
     orderStatus: row.order_status,
+    orderTotalMinor: Number(row.grand_total_minor),
     type: row.type,
     status: row.status,
     provider: row.provider,
@@ -452,9 +453,10 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
   const orderToken = clean(body?.orderToken, 80);
   const type = clean(body?.type, 32).toUpperCase();
   const department = type === "STORE_PICKUP" ? null : normalizeDepartment(body?.department, clean);
-  const municipality = clean(body?.municipality, 120) || null;
-  const addressLine = clean(body?.addressLine, 500) || null;
-  const addressReference = clean(body?.addressReference, 500) || null;
+  const rawMunicipality = clean(body?.municipality,120)||null,rawAddressLine=clean(body?.addressLine,500)||null,rawAddressReference=clean(body?.addressReference,500)||null;
+  const municipality = type==="STORE_PICKUP"?null:rawMunicipality;
+  const addressLine = type==="STORE_PICKUP"?null:rawAddressLine;
+  const addressReference = type==="STORE_PICKUP"?null:rawAddressReference;
   const recipientName = clean(body?.recipientName, 120) || null;
   const recipientPhone = clean(body?.recipientPhone, 80) || null;
 
@@ -478,6 +480,8 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
     heavyQuoteId
   };
   const hash = requestHash(normalized);
+  const legacyPickupHash=type==="STORE_PICKUP"?requestHash({...normalized,municipality:rawMunicipality,addressLine:rawAddressLine,addressReference:rawAddressReference}):hash;
+  const matchingHash=(stored:string)=>stored===hash||stored===legacyPickupHash;
 
   const existing = await db`
     SELECT id, idempotency_hash
@@ -485,7 +489,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
     WHERE idempotency_key = ${key}
     LIMIT 1`;
   if (existing.length) {
-    if (existing[0].idempotency_hash !== hash) return json({ error: "idempotency_conflict" }, 409);
+    if (!matchingHash(existing[0].idempotency_hash)) return json({ error: "idempotency_conflict" }, 409);
     return json({ fulfillment: await loadFulfillment(db, Number(existing[0].id)), replayed: true }, 200);
   }
 
@@ -595,7 +599,7 @@ async function createFulfillment(req: Request, db: DB, clean: (v: unknown, max: 
         FROM fulfillments
         WHERE idempotency_key = ${key}
         LIMIT 1`;
-      if (rows.length && rows[0].idempotency_hash === hash) {
+      if (rows.length && matchingHash(rows[0].idempotency_hash)) {
         return json({ fulfillment: await loadFulfillment(db, Number(rows[0].id)), replayed: true }, 200);
       }
       return json({ error: "idempotency_conflict" }, 409);

@@ -327,7 +327,13 @@ ok(doubleRestock.response.status === 409, "inspección completada no restockea d
 
 const pickupOrderResp = await createOrder("ci-fulfillment-order-pickup", pickupVariant);
 const pickupOrder = pickupOrderResp.body.order;
-const pickupFulfillmentResp = await createFulfillment("ci-fulfillment-pickup-001", pickupOrder, "STORE_PICKUP");
+const pickupPayload={orderId:pickupOrder.id,orderToken:pickupOrder.token,type:"STORE_PICKUP",department:"Cortés",municipality:"DEMO",addressLine:"DEMO",addressReference:"DEMO"};
+const pickupFulfillmentResp=await api("/v1/fulfillments",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-fulfillment-pickup-001"},body:JSON.stringify(pickupPayload)});
+const cleanDestination=pickupFulfillmentResp.body.fulfillment?.destination;
+ok(cleanDestination&&[cleanDestination.department,cleanDestination.municipality,cleanDestination.addressLine,cleanDestination.addressReference].every(x=>x===null),"API elimina dirección residual de retiro");
+const retryPickup=await api("/v1/fulfillments",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-fulfillment-pickup-001"},body:JSON.stringify(pickupPayload)});
+ok(retryPickup.response.status===200&&retryPickup.body.replayed===true,"reintento de retiro normalizado no crea otra entrega");
+
 ok(pickupFulfillmentResp.response.status === 201 && pickupFulfillmentResp.body.fulfillment?.quote?.shippingMinor === 0, "store pickup funciona sin dirección ni envío");
 const pickupFulfillment = pickupFulfillmentResp.body.fulfillment;
 const pickupCheckout = await createCheckout("ci-fulfillment-checkout-pickup", pickupOrder, "CASH");
@@ -400,6 +406,14 @@ ok(paymentAfterReconcile.body.payment?.status === "PAID", "Payment pasa a PAID s
 const unauthorizedInternal = await api("/v1/internal/fulfillments");
 ok(unauthorizedInternal.response.status === 401, "rutas internas de fulfillment requieren autorización");
 
+// Simulate a saved legacy pickup hash from before address sanitization in DEMO only.
+const legacyNormalized={orderId:pickupOrder.id,orderToken:pickupOrder.token,type:"STORE_PICKUP",department:null,municipality:"DEMO",addressLine:"DEMO",addressReference:"DEMO",recipientName:null,recipientPhone:null,heavyQuoteId:null};
+const legacyPickupHash=new Bun.CryptoHasher("sha256").update(JSON.stringify(legacyNormalized)).digest("hex");
+await db`UPDATE fulfillments SET idempotency_hash=${legacyPickupHash},municipality='DEMO',address_line='DEMO',address_reference='DEMO' WHERE order_id=${pickupOrder.id}`;
+const oldRetry=await api("/v1/fulfillments",{method:"POST",headers:{"content-type":"application/json","idempotency-key":"ci-fulfillment-pickup-001"},body:JSON.stringify(pickupPayload)});
+ok(oldRetry.response.status===200&&oldRetry.body.replayed===true,"replay histórico con dirección residual conserva entrega original");
+const oldRow=await db`SELECT count(*)::int n,min(address_line) line FROM fulfillments WHERE order_id=${pickupOrder.id}`;
+ok(oldRow[0]?.n===1&&oldRow[0]?.line==="DEMO","no se reescribe ni duplica una entrega histórica");
 if (failures) {
   console.error(failures + " fallo(s)");
   process.exit(1);

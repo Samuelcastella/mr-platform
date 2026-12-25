@@ -135,6 +135,23 @@ const run = code => vm.runInContext(code, context);
   ] }) });
   await run('syncCatalog()');
   assert.match(run("productView('c1')"), /Seleccionar variante/);
+  // Preview quote is isolated from checkout, including an out-of-order response.
+  const previewField={value:"Cortés",isConnected:true},previewBox={textContent:"",isConnected:true};
+  const previousQuery=document.querySelector;
+  document.querySelector=(q)=>q==="#previewDepartment"?previewField:q==="#previewQuote"?previewBox:previousQuery.call(document,q);
+  const responses=[];
+  const checkoutQuoteBefore=run("sessionStorage.mrDeliveryQuote");
+  context.fetch=()=>new Promise(resolve=>responses.push(resolve));
+  const prevQuote=run("loadProductDeliveryPreview()");
+  previewField.value="Francisco Morazán";
+  const nextQuote=run("loadProductDeliveryPreview()");
+  const reply=(department,shippingMinor)=>({ok:true,json:async()=>({department,options:[{type:"LOCAL_DELIVERY",shippingMinor,currency:"HNL",etaMinDays:1,etaMaxDays:2,quoteRequired:false}]})});
+  responses[1](reply("Francisco Morazán",12000));await nextQuote;
+  responses[0](reply("Cortés",6000));await prevQuote;
+  assert.match(previewBox.textContent,/120/);
+  assert.equal(run("sessionStorage.mrDeliveryQuote"),checkoutQuoteBefore);
+  document.querySelector=previousQuery;
+
   assert.match(run("cards()"), /Elegir opciones/);
 
   // Legacy uncertainty and known pending attempts must not open a fresh checkout.

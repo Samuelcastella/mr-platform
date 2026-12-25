@@ -359,7 +359,7 @@ function productView(id){
  <div class="product-actions"><label for="qty"><b>Cantidad</b></label>
  <select id="qty" class="qty" aria-label="Cantidad" disabled><option value="">—</option></select>
  <button id="addVariantButton" class="primary" style="background:#111;color:#fff" disabled onclick="addQty('${escapeHTML(p.id)}')">Agregar al carrito</button></div>
- <div class="delivery"><b>Entrega en Honduras</b><span>Revisa las opciones y el costo antes de enviar tu pedido.</span></div>
+ <div class="delivery"><label for="previewDepartment"><b>Calcula tu envío</b></label><select id="previewDepartment" class="qty" onchange="loadProductDeliveryPreview()"><option value="">Seleccionar departamento</option>${HN_DEPARTMENTS.map(x=>`<option>${x}</option>`).join('')}</select><span id="previewQuote" role="status">Cotización orientativa. Retiro en tienda sin costo de envío.</span></div>
  <div class="product-help"><button class="small" onclick="openIntentFromProduct('product_request')">Consultar o solicitar</button><button class="small" onclick="openRestock('${escapeHTML(p.id)}')">Avisarme cuando esté disponible</button><button class="small" onclick="openIntentFromProduct('support')">Necesito ayuda</button></div></div></div></section>`;
 }
 function selectProductPhoto(button){
@@ -460,6 +460,21 @@ async function loadDeliveryOptions(){
   box.textContent='Entrega estimada: '+option.etaMinDays+(option.etaMaxDays!==option.etaMinDays?'–'+option.etaMaxDays:'')+' días · Envío '+money(option.shippingMinor/100,option.currency);
  }catch{if(current()){sessionStorage.removeItem('mrDeliveryQuote');box.textContent='No se pudo consultar la entrega en este momento.'}}
  finally{if(current())updateReviewButton()}
+}
+let productQuoteVersion=0;
+async function loadProductDeliveryPreview(){
+ const version=++productQuoteVersion,field=document.querySelector('#previewDepartment'),box=document.querySelector('#previewQuote'),department=field?.value;
+ if(!box)return;
+ if(!department){box.textContent='Selecciona un departamento para consultar el envío.';return}
+ const current=()=>version===productQuoteVersion&&box.isConnected&&field.isConnected&&field.value===department;
+ box.textContent='Consultando tarifa y tiempo estimado…';
+ try{
+  const r=await fetch('/api/v1/fulfillment/options?department='+encodeURIComponent(department),{cache:'no-store'}),j=await r.json();
+  if(!current())return;
+  if(!r.ok||j.department!==department)throw Error('quote_failed');
+  const option=(j.options||[]).map(x=>({...x,department})).find(x=>validQuote(x,department));
+  box.textContent=option?'Envío '+money(option.shippingMinor/100,option.currency)+' · '+option.etaMinDays+(option.etaMaxDays===option.etaMinDays?'':'–'+option.etaMaxDays)+' días estimados. Confirmaremos al comprar.':'Cotización por confirmar para '+department+'.';
+ }catch{if(current())box.textContent='No se pudo consultar el envío. Vuelve a seleccionar el departamento.'}
 }
 function cartSubtotalMinor(){return cart().reduce((s,x)=>s+Math.round(linePrice(x)*100)*x.q,0)}
 function reviewedDelivery(q,totalMinor,subtotalMinor){return {totalMinor,subtotalMinor,shippingMinor:q.shippingMinor,currency:q.currency,department:q.department||null,type:q.type,provider:q.provider||null,etaMinDays:q.etaMinDays,etaMaxDays:q.etaMaxDays}}
