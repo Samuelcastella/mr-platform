@@ -10,6 +10,7 @@ Rama de integración deliberadamente separada; no modificar main/Railway ni dato
 | P1 M04 logística | #158 | Tarifas con datos válidos, filtros de sede antes de límite, rechazo transaccional de intentos inválidos. |
 | P1 M03/M09 | #162 | Cancelación de retiro pagado: revisión y registro humano separado de devolución de efectivo ya realizada, reserva retenida hasta conciliación. Flag **ENABLE_PAID_PICKUP_CANCELLATION=false** por defecto. |
 | P1 Accesos | #161 | Revocación de enlaces tras cambio de identidad/estado; carrera, permisos y sesiones verificados en DEMO. **STAFF_RECOVERY_ENABLED=false** por defecto. |
+| P2 M07 CRM | #166 | Autenticar/autorizar antes de consultar identificador; revocar verificación al cambiar destino o tipo del contacto. |
 | P2 M08 | #159 | Total de compras exacto en enteros, rechaza desbordamiento y no escribe registros inválidos. |
 | P2 inteligencia de producto | #164 | No mezcla moneda de costo y venta; margen excluye líneas sin evidencia de costo comparable. |
 
@@ -26,3 +27,6 @@ Conservar simultáneamente consulta de catálogo con `publicDescription` y alcan
 
 ## Estado
 Pruebas locales en PostgreSQL desechable y CI se registran para el SHA combinado. No implica cierre de P1 o P2 en operación: validación comercial y autorización siguen siendo requisitos.
+
+### Segunda revisión acumulada
+La primera combinación de #158–#164 pasó 26/26 PR y 1/1 push en SHA b6dcbb2aa129fc53a9fd2599c5818af757f0c803. Esta extensión agrega únicamente P2 M07 #166; repetir CI exacta para todo el árbol antes de publicar. Se preserva el expediente anterior como evidencia histórica no publicada.
