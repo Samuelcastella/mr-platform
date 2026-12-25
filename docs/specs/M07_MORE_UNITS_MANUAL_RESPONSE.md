@@ -1,0 +1,6 @@
+# M07 — Respuesta manual a solicitudes de más unidades
+- La cantidad solicitada es total, no adicional. Solo personal con sesión individual y permiso inquiries.write puede registrar, con CSRF y confirmación expresa. No se envía comunicación externa.
+- Respuesta independiente del estado interno: confirmado (cantidad 1..cantidad solicitada; parcial permitida), aún sin confirmar (cantidad nula) o no disponible (0). Precio por unidad HNL en centavos enteros y fecha ISO opcionales exclusivamente con cantidad confirmada; total derivado de cantidad confirmada por precio unitario. No inferir precio, plazo, stock ni disponibilidad.
+- Texto público opcional 500 caracteres separado de notas internas. El cliente autenticado por token de su solicitud ve el snapshot y la última respuesta, sin contactos ni notas internas. El historial local solo conserva referencias, estado y marcador de cantidad. Fallo de consulta o API anterior: sin afirmación de disponibilidad.
+- Revisiones append-only con actor, clave idempotente, expectativa de revisión y bloqueo de solicitud; dos escrituras incompatibles no se pisan. Nueva respuesta no altera pedido, pago, reserva, inventario, cotización, oportunidad ni estado interno.
+- No es oferta vinculante ni pedido. Para convertir en venta, definir flujo de aceptación y verificar existencias/importe vigentes en otra operación autorizada.
