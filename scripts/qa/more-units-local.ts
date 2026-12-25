@@ -1,0 +1,60 @@
+import {SQL} from "bun";
+import assert from "node:assert/strict";
+const e=Bun.env;
+const api="http://127.0.0.1:37921",storefront="http://127.0.0.1:37922",center="http://127.0.0.1:37923";
+assert(e.PGHOST==="127.0.0.1"&&e.PGPORT==="55723"&&e.PGUSER==="mr_demo"&&e.PGDATABASE==="mr_more_units_demo"&&e.PGPASSWORD&&e.INTERNAL_API_TOKEN&&e.ALLOW_DESTRUCTIVE_TEST_DB==="true"&&!e.DATABASE_URL&&!e.CATALOG_API_URL&&!e.RAILWAY_ENVIRONMENT_ID,"DEMO only");
+const db=new SQL({hostname:"127.0.0.1",port:55723,username:"mr_demo",password:e.PGPASSWORD,database:"mr_more_units_demo",tls:false});
+const workers:ReturnType<typeof Bun.spawn>[]=[];
+function launch(cmd:string[],env:Record<string,string>){const p=Bun.spawn({cmd,env,stdout:"inherit",stderr:"inherit"});workers.push(p);return p}
+async function ready(url:string){for(let i=0;i<100;i++){try{if((await fetch(url,{signal:AbortSignal.timeout(1000)})).ok)return}catch{}await Bun.sleep(200)}throw Error("fixture startup: "+url)}
+const common={...e} as Record<string,string>;
+async function request(path:string,body?:any,key=crypto.randomUUID(),cookie?:string){
+ const r=await fetch(storefront+path,{method:body===undefined?"GET":"POST",headers:{"content-type":"application/json","idempotency-key":key,...(cookie?{cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ return {status:r.status,body:await r.json()};
+}
+async function counts(){
+ const [r]=await db`SELECT (SELECT COUNT(*)::int FROM orders) AS orders,(SELECT COUNT(*)::int FROM payments) AS payments,(SELECT COUNT(*)::int FROM inventory_reservations) AS reservations,(SELECT COUNT(*)::int FROM inventory_movements) AS movements`;
+ const inventory=await db`SELECT variant_id,quantity,reserved FROM inventory ORDER BY variant_id`;
+ return JSON.stringify({r,inventory});
+}
+try{
+ launch([process.execPath,"--no-env-file","run","services/catalog-api/index.ts"],{...common,PORT:"37921"});await ready(api+"/ready");
+ const [loc]=await db`SELECT id FROM locations WHERE active ORDER BY id LIMIT 1`;
+ const [p]=await db`INSERT INTO products(name,slug,status,category) VALUES('Gorra DEMO','demo-more-units','active','Accesorios') RETURNING id`;
+ const [v]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${p.id},'DEMO-6','6','Negro',30,'HNL',TRUE) RETURNING id`;
+ const [out]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${p.id},'DEMO-7','7','Azul',30,'HNL',TRUE) RETURNING id`;
+ const [other]=await db`INSERT INTO products(name,slug,status,category) VALUES('Otra DEMO','demo-mismatch','active','Accesorios') RETURNING id`;
+ const [wrong]=await db`INSERT INTO product_variants(product_id,sku,size,price,currency,active) VALUES(${other.id},'DEMO-OTHER','8',1,'HNL',TRUE) RETURNING id`;
+ await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${v.id},${loc.id},1,0),(${out.id},${loc.id},0,0)`;
+ const before=await counts();
+ launch(["node","web/storefront/server.js"],{...common,PORT:"37922",CATALOG_API_URL:api});await ready(storefront+"/ready");
+ launch([process.execPath,"--no-env-file","run","services/control-center/index.ts"],{...common,PORT:"37923",CATALOG_API_URL:api});await ready(center+"/ready");
+ const browser=launch(["node","scripts/qa/more-units-browser.cjs"],{...common,MR_MORE_STOREFRONT:storefront,MR_MORE_PRODUCT:String(p.id),MR_MORE_AVAILABLE:String(v.id),MR_MORE_OUT:String(out.id)});
+ assert.equal(await browser.exited,0,"browser regression");
+ const stored=await db`SELECT kind,product_id,jsonb_typeof(more_units) AS more_units_type,more_units::text AS more_units,status FROM public_inquiries ORDER BY id`;
+ assert(stored.every((row:any)=>row.more_units_type==="object"),"structured data is stored as JSON object, not JSON string");
+ const rows=stored.map((row:any)=>({...row,more_units:JSON.parse(row.more_units)}));
+ assert.equal(rows.length,5);assert.deepEqual(rows.map(x=>x.more_units.totalQuantity),[4,6,12,5,9]);
+ assert(rows.every(x=>x.kind==="product_request"&&x.status==="new"&&x.more_units.contactConsent&&Number(x.product_id)===Number(p.id)));
+ assert.equal(rows[4].more_units.variantId,Number(out.id));assert.equal(rows[4].more_units.sku,"DEMO-7");
+ const base={kind:"product_request",name:"Cliente DEMO",contact:"solicitud@example.test",countryCode:"HN",productId:Number(p.id),moreUnits:{variantId:Number(v.id),totalQuantity:7,contactConsent:true}};
+ const bad=async(partial:any,status:number,error:string)=>{const r=await request("/api/v1/inquiries/more-units",{...base,moreUnits:{...base.moreUnits,...partial}});assert.equal(r.status,status);assert.equal(r.body.error,error)};
+ for(const q of [0,-1,1.5,1001,"4"])await bad({totalQuantity:q},400,"invalid_requested_quantity");
+ await bad({contactConsent:false},400,"contact_consent_required");
+ await bad({variantId:Number(wrong.id)},409,"variant_not_available");
+ const key=crypto.randomUUID(),two=await Promise.all([request("/api/v1/inquiries/more-units",base,key),request("/api/v1/inquiries/more-units",base,key)]);
+ assert.deepEqual(two.map(x=>x.status).sort(),[200,201]);assert.equal(two[0].body.inquiry.id,two[1].body.inquiry.id);assert.equal(two[0].body.inquiry.token,two[1].body.inquiry.token);
+ const conflict=await request("/api/v1/inquiries/more-units",{...base,moreUnits:{...base.moreUnits,totalQuantity:8}},key);assert.equal(conflict.status,409);assert.equal(conflict.body.error,"idempotency_conflict");
+ const genericReject=await request("/api/v1/inquiries",base);assert.equal(genericReject.status,400);assert.equal(genericReject.body.error,"use_quantity_request_endpoint");
+ const old=await request("/api/v1/inquiries",{kind:"product_request",name:"Cliente genérico DEMO",contact:"generic@example.test",metadata:{requestedProduct:"Producto genérico"}});assert.equal(old.status,201);
+ const total=await db`SELECT count(*)::int AS n FROM public_inquiries WHERE more_units IS NOT NULL`;assert.equal(total[0].n,6);
+ const password="QA-"+crypto.randomUUID()+"-9x!",email="more-units-demo@example.test";
+ const boot=await fetch(api+"/v1/security/bootstrap",{method:"POST",headers:{"content-type":"application/json","x-internal-key":e.INTERNAL_API_TOKEN},body:JSON.stringify({email,password,displayName:"DEMO"})});assert.equal(boot.status,201);
+ const login=await fetch(center+"/login",{method:"POST",redirect:"manual",body:new URLSearchParams({email,password})});assert.equal(login.status,303);
+ const cookie=login.headers.getSetCookie().map(x=>x.split(";")[0]).join("; ");
+ const resp=await fetch(center+"/?kind=product_request",{headers:{cookie}});assert.equal(resp.status,200);const html=await resp.text();
+ for(const n of [4,6,12,5,9,7])assert(html.includes("Solicitud de cantidad total: "+n+" unidades"),"Control Center quantity "+n);
+ assert(html.includes("Respuesta pendiente.")&&html.includes("DEMO-7")&&html.includes("Contacto autorizado solamente para esta solicitud"));
+ assert.equal(await counts(),before,"orders, payments, reservations, inventory and movements unchanged");
+ console.log("PASS API/DB/Control Center: validation 7 rejected, concurrent replay 1 row, changed data 409, generic request preserved, six structured requests visible, no commerce mutation");
+}finally{for(const p of workers)p.kill();await db.close()}

@@ -215,6 +215,44 @@ const run = code => vm.runInContext(code, context);
   assert.match(run('reviewView()'), /L · Negro/);
   assert.match(run('reviewView()'), /Total a confirmar/);
 
+  // Acknowledgement and destination edit are a pre-order safety gate.
+  assert.match(run('reviewView()'), /No se enviará a domicilio/);
+  assert.match(run('reviewView()'), /id="deliveryReviewConfirm"/);
+  assert.match(run('reviewView()'), /Editar datos y entrega/);
+  assert.match(run('reviewView()'), /id="confirmOrderButton"[^>]*disabled/);
+  assert.match(run('checkoutView()'), /id="name"[^>]*value="Test"/);
+  assert.match(run('checkoutView()'), /<option value="Retiro en tienda" selected>/);
+  run(`sessionStorage.mrCheckout=JSON.stringify({name:'Cliente DEMO',phone:'0000',delivery:'Entrega a domicilio',payment:'CASH',department:'Cortés',municipality:'Municipio DEMO',address:'Dirección DEMO & <prueba>',reference:'Referencia DEMO',fulfillmentType:'LOCAL_DELIVERY',deliveryQuote:{type:'LOCAL_DELIVERY',department:'Cortés',provider:'DEMO',shippingMinor:6000,currency:'HNL',etaMinDays:1,etaMaxDays:2,quoteRequired:false},reviewed:{}})`);
+  const homeSummary=run('reviewView()');
+  assert.match(homeSummary, /Entrega a domicilio/);
+  assert.match(homeSummary, /Departamento:.*Cortés/);
+  assert.match(homeSummary, /Municipio \/ ciudad:.*Municipio DEMO/);
+  assert.match(homeSummary, /Dirección:.*Dirección DEMO &amp; &lt;prueba&gt;/);
+  assert.match(homeSummary, /Referencia:.*Referencia DEMO/);
+  assert.doesNotMatch(homeSummary, /id="deliveryReviewConfirm"[^>]*checked/);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),municipality:' '})"),false);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),address:'x'.repeat(501)})"),false);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),department:'Yoro'})"),false);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),fulfillmentType:'STORE_PICKUP'})"),false);
+
+  const editForm=run('checkoutView()');
+  assert.match(editForm, /id="address"[^>]*value="Dirección DEMO &amp; &lt;prueba&gt;"/);
+  assert.match(editForm, /<option value="Cortés" selected>/);
+  assert.equal(run('sessionStorage.mrDeliveryQuote'),undefined,'al editar se vuelve a consultar cotización');
+  let blockedPosts=0;
+  context.fetch=async()=>{blockedPosts++;throw Error('No debería registrar pedido sin revisar destino')};
+  await run('confirmOrder()');
+  assert.equal(blockedPosts,0,'sin confirmación explícita no se crea orden');
+  assert.equal(run('hasPendingCheckout()'),false);
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH',fulfillmentType:'STORE_PICKUP',deliveryQuote:pickupQuote(),reviewed:reviewedDelivery(pickupQuote(),98000,98000)})");
+  const oldSelector = document.querySelector;
+  const ackNode={checked:true},confirmNode={disabled:true};
+  document.querySelector = selector=>selector==='#deliveryReviewConfirm'?ackNode:selector==='#confirmOrderButton'?confirmNode:oldSelector(selector);
+  run('updateConfirmOrderButton()');assert.equal(confirmNode.disabled,false);
+  ackNode.checked=false;run('updateConfirmOrderButton()');assert.equal(confirmNode.disabled,true);
+  ackNode.checked=true;
+
+
 
   // The real checkout code must post the customer's exact chosen variant IDs.
   const savedCart = run('localStorage.mrCart'), postedOrders = [];
@@ -272,12 +310,17 @@ const run = code => vm.runInContext(code, context);
 
   // Pickup tracking uses server state and never invents readiness on a stale response.
   run("location.hash='#/orders';orderVerification=new Map();saveOrderRefs([{id:88,token:'order-88',orderNumber:'<img src=x>',status:'CONFIRMED',checkoutId:99,checkoutToken:'chk-99',paymentMethod:'CASH',paymentStatus:'PENDING',grandTotalMinor:3000,currency:'HNL',fulfillmentId:77,fulfillmentToken:'ful-77',fulfillmentType:'STORE_PICKUP',fulfillmentStatus:'PENDING'}])");
-  let orderState='CONFIRMED', deliveryState='PENDING', payState='PENDING', failDelivery=false, failPayment=false;
+  let orderState='CONFIRMED', deliveryState='PENDING', payState='PENDING', failDelivery=false, failPayment=false, failOrder=false;
+  run(`products.splice(0,products.length,{name:'Nombre vigente',price:990,variants:[{id:123,price:990}],image:'/api/v1/catalog-photos/11111111-1111-1111-1111-111111111111'},{name:'Foto externa',variants:[{id:234}],image:'https://third-party.example/track'})`);
+  const snapshot={id:88,orderNumber:'<img src=x>',currency:'HNL',subtotalMinor:6000,shippingTotalMinor:0,grandTotalMinor:6000,pickupLocationName:'Sede <DEMO>',items:[
+    {variantId:123,productName:'Nombre histórico <seguro>',variant:JSON.stringify({size:'10',color:'Negro'}),quantity:2,unitPriceMinor:3000,lineTotalMinor:6000,currency:'HNL'},
+    {variantId:234,productName:'Sin foto externa',variant:{},quantity:1,unitPriceMinor:0,lineTotalMinor:0,currency:'HNL'}
+  ]};
   let scheduled=0, trackingRequests=0;
   context.setTimeout=()=>{scheduled++};
   context.fetch=async url=>{
     if(url.includes('?token='))trackingRequests++;
-    if(url.includes('/orders/88?'))return {ok:true,json:async()=>({order:{id:88,orderNumber:'<img src=x>',status:orderState}})};
+    if(url.includes('/orders/88?'))return {ok:!failOrder,json:async()=>({order:{...snapshot,status:orderState}})};
     if(url.includes('/fulfillments/77?'))return {ok:!failDelivery,json:async()=>({fulfillment:{id:77,orderId:88,orderStatus:orderState,type:'STORE_PICKUP',status:deliveryState}})};
     if(url.includes('/checkouts/99?'))return {ok:!failPayment,json:async()=>({checkout:{id:99,orderId:88,amountMinor:3000,currency:'HNL',paymentMethod:'CASH',payment:{status:payState}}})};
     return {ok:false};
@@ -289,6 +332,21 @@ const run = code => vm.runInContext(code, context);
   assert.match(app.innerHTML,/Pedido recibido/);
   assert.match(app.innerHTML,/Espera a que esté listo/);
   assert.match(app.innerHTML,/Efectivo · Pendiente/);
+  assert.match(app.innerHTML,/Nombre histórico &lt;seguro&gt;/);
+  assert.match(app.innerHTML,/Talla 10 · Color Negro/);
+  assert.match(app.innerHTML,/Cantidad: 2/);
+  assert.match(app.innerHTML,/Precio unitario: [^<]*30/);
+  assert.match(app.innerHTML,/Total del pedido<\/b><b>[^<]*60/);
+  assert.match(app.innerHTML,/Sede &lt;DEMO&gt;/);
+  assert.match(app.innerHTML,/catalog-photos\/11111111-1111-1111-1111-111111111111/);
+  assert.match(app.innerHTML,/Foto no disponible/);
+  assert.doesNotMatch(app.innerHTML,/Nombre vigente|990|third-party\.example/);
+  assert.doesNotMatch(run('localStorage.mrOrderRefs'),/Nombre histórico|pickupLocationName|items/);
+  failOrder=true;await run('refreshOrders()');
+  assert.match(app.innerHTML,/Actualiza el pedido para consultar los productos/);
+  assert.doesNotMatch(app.innerHTML,/Nombre histórico/);
+  failOrder=false;await run('refreshOrders()');
+  assert.match(run("orderDetailView({order:{id:88,status:'CONFIRMED'},fulfillment:null})"),/no tiene detalle de productos/);
   assert.doesNotMatch(app.innerHTML,/<img src=x>|order-88|chk-99|ful-77/);
   orderState='PROCESSING';deliveryState='PREPARING';
   await run('refreshOrders()');
@@ -318,6 +376,36 @@ const run = code => vm.runInContext(code, context);
   assert.doesNotMatch(app.innerHTML,/aria-current="step"/);
   context.setTimeout=()=>{};
   console.log('Tracking checks passed: actual statuses, partial failures, no recursive refresh, cancellation, and escaped references.');
+
+  // Expiration is reported by the authenticated server, never inferred from the phone clock.
+  run(`globalThis.demoHold={state:'HOLD',expiryEnabled:true,readyAt:'2026-12-24T14:00:00.000Z',deadlineAt:'2026-12-24T18:00:00.000Z',durationMinutes:240};globalThis.demoHoldOrder={status:'READY',pickupHold:demoHold}`);
+  assert.match(run("pickupHoldNotice(demoHoldOrder,true,{type:'STORE_PICKUP'})"),/Tu plazo vence el.*hora de Honduras/);
+  assert.equal(run("pickupHoldNotice(demoHoldOrder,false,{type:'STORE_PICKUP'})"),'');
+  assert.equal(run("pickupHoldNotice(demoHoldOrder,true,{type:'COURIER'})"),'');
+  run("demoHoldOrder.pickupHold.state='DUE'");
+  assert.match(run("pickupHoldNotice(demoHoldOrder,true,{type:'STORE_PICKUP'})"),/Aún no se confirma la cancelación/);
+  run("demoHoldOrder.pickupHold.state='EXPIRED';demoHoldOrder.status='CANCELLED'");
+  assert.match(run("pickupHoldNotice(demoHoldOrder,true,{type:'STORE_PICKUP'})"),/No hay cobro registrado/);
+  run("demoHoldOrder.status='READY';demoHoldOrder.pickupHold.state='PAID'");
+  assert.match(run("pickupHoldNotice(demoHoldOrder,true,{type:'STORE_PICKUP'})"),/no vence automáticamente/);
+  run("demoHoldOrder.pickupHold.state='HOLD';demoHoldOrder.pickupHold.expiryEnabled=false");
+  assert.equal(run("pickupHoldNotice(demoHoldOrder,true,{type:'STORE_PICKUP'})"),'');
+  run("demoHoldOrder.pickupHold.deadlineAt='<img src=x>'");
+  assert.equal(run("pickupHoldNotice(demoHoldOrder,true,{type:'STORE_PICKUP'})"),'');
+  assert.equal(run("pickupHoldNotice({status:'READY'},true,{type:'STORE_PICKUP'})"),'');
+  console.log('Pickup hold display: authoritative server states only, historical and invalid fail closed.');
+
+  // The customer can review the actual destination from matching verified fulfillment;
+  // no partial/stale data or pickup leaks a historical residence address.
+  run(`globalThis.demoAddressOrder={id:77,status:'CONFIRMED',currency:'HNL',items:[]};globalThis.demoAddressFulfillment={orderId:77,orderStatus:'CONFIRMED',type:'COURIER',destination:{department:'Cortés',municipality:'Puerto Cortés',addressLine:'Barrio DEMO <img src=x>',addressReference:'Portón DEMO'}};globalThis.demoAddressDetail=verifiedOrderDetail({id:77},demoAddressOrder,demoAddressFulfillment)`);
+  assert.match(run("orderDetailView(demoAddressDetail,true)"),/Dirección registrada:[\s\S]*Barrio DEMO &lt;img src=x&gt;/);
+  assert.match(run("orderDetailView(demoAddressDetail,true)"),/Portón DEMO/);
+  assert.doesNotMatch(run("orderDetailView(demoAddressDetail,true)"),/<img src=x>/);
+  assert.doesNotMatch(run("orderDetailView(demoAddressDetail,false)"),/Barrio DEMO|Portón DEMO/);
+  run("demoAddressDetail.fulfillment.type='STORE_PICKUP'");
+  assert.doesNotMatch(run("orderDetailView(demoAddressDetail,true)"),/Barrio DEMO|Portón DEMO/);
+  assert.doesNotMatch(run("orderDetailView(verifiedOrderDetail({id:77},demoAddressOrder,{...demoAddressFulfillment,orderId:78}),true)"),/Barrio DEMO|Portón DEMO/);
+  console.log('Verified destination display: exact private tracking, escaped reversible review; pickup and stale read omit address.');
 
   // Public return page: exact historical line, quantity available and separate resolution.
   run(`returnPage={id:'88',loading:false,order:{id:88,status:'COMPLETED',items:[{id:7,quantity:2,productName:'<img src=x>',sku:'DEMO-A',variant:{size:'10',color:'Negro'}}]},returns:[],hasMore:false,error:'',notice:''}`);

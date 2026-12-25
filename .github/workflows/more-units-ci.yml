@@ -1,0 +1,48 @@
+name: More Units Inquiry CI
+on:
+  pull_request:
+  push:
+    branches: [main, 'review/**']
+permissions:
+  contents: read
+jobs:
+  more-units:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: mr_demo
+          POSTGRES_PASSWORD: mr_ci_fixture_only
+          POSTGRES_DB: mr_more_units_demo
+        ports: ['55723:5432']
+        options: >-
+          --health-cmd "pg_isready -U mr_demo -d mr_more_units_demo"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '55723'
+      PGUSER: mr_demo
+      PGPASSWORD: mr_ci_fixture_only
+      PGDATABASE: mr_more_units_demo
+      INTERNAL_API_TOKEN: mr_ci_fixture_only_internal
+      ALLOW_DESTRUCTIVE_TEST_DB: 'true'
+      AUTH_COOKIE_SECURE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Chromium
+        run: |
+          npm install --prefix /tmp/mr-more-qa --no-audit --no-fund --no-save playwright@1.62.1
+          /tmp/mr-more-qa/node_modules/.bin/playwright install --with-deps chromium
+          echo 'NODE_PATH=/tmp/mr-more-qa/node_modules' >> "$GITHUB_ENV"
+      - name: Verify more units inquiry on actual storefront and Control Center
+        run: bun --no-env-file run scripts/qa/more-units-local.ts

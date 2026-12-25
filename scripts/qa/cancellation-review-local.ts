@@ -143,6 +143,18 @@ try{
   if(e.NODE_PATH){
    const mobile=await readyPickup("DEMO cancelación móvil"),ref={id:mobile.o.id,orderNumber:mobile.o.orderNumber,token:mobile.o.token,status:"READY",createdAt:mobile.o.createdAt,
     checkoutId:mobile.c.id,checkoutToken:mobile.c.token,paymentMethod:"CASH",paymentStatus:"PAID",grandTotalMinor:3000,currency:"HNL",fulfillmentId:mobile.f.id,fulfillmentToken:mobile.f.token,fulfillmentType:"STORE_PICKUP",fulfillmentStatus:"READY"};
+   const [mobileProduct]=await db`SELECT product_id FROM product_variants WHERE id=${mobile.v}`;
+   const photoKey=crypto.randomUUID();
+   const [photo]=await db`INSERT INTO product_images(product_id,url,alt_text,sort_order,active) VALUES(${mobileProduct.product_id},${'/api/v1/catalog-photos/'+photoKey},'Foto DEMO',0,TRUE) RETURNING id`;
+   await db`INSERT INTO catalog_photo_uploads(photo_key,image_id,mime,bytes) VALUES(${photoKey}::uuid,${photo.id},'image/png',decode('iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAFklEQVR4nGPsqU5mIASYCKoYVTQAigCH1wGCUP8JcgAAAABJRU5ErkJggg==','base64'))`;
+   // The order snapshot must survive later catalog rename/repricing.
+   await db`UPDATE products SET name='DEMO nombre nuevo' WHERE id=${mobileProduct.product_id}`;
+   await db`UPDATE product_variants SET price=999 WHERE id=${mobile.v}`;
+   const detail=await request('/v1/orders/'+mobile.o.id+'?token='+encodeURIComponent(mobile.o.token),undefined,'GET');
+   assert.equal(detail.status,200);assert.equal(detail.body.order.items[0].productName,'DEMO cancelación móvil');
+   assert.deepEqual(detail.body.order.items[0].variant,{size:'10',color:'Negro'});assert.equal(detail.body.order.items[0].unitPriceMinor,3000);assert.equal(detail.body.order.grandTotalMinor,3000);
+   assert.equal(detail.body.order.pickupLocationName,'Puerto Cortés');
+   assert.equal((await request('/v1/orders/'+mobile.o.id+'?token=wrong',undefined,'GET')).status,404);
    launch(["node","web/storefront/server.js"],{...e,PORT:"37892",CATALOG_API_URL:api} as Record<string,string>);await ready("http://127.0.0.1:37892/ready");
    const browser=Bun.spawn({cmd:["node","scripts/qa/cancellation-review-browser.cjs"],env:{...e,MR_BROWSER_REF:JSON.stringify(ref)},stdout:"inherit",stderr:"inherit"});
    assert.equal(await browser.exited,0);

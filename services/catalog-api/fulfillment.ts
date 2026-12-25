@@ -1,3 +1,4 @@
+import {startPickupHoldInTx} from "./pickup-holds";
 import { transitionOrderInTx, expireOrderIfDueInTx } from "./orders";
 import { acceptHeavyQuoteInTx } from "./heavy-quote-acceptance";
 import { auditActor, authorizeInternal, readStaffSession, writeAuditEvent, type InternalActor } from "./auth";
@@ -723,6 +724,8 @@ export async function transitionFulfillmentInTx(
     VALUES(
       ${id}, 'STATUS_CHANGED', ${target}, ${"Fulfillment status changed to " + target}
     )`;
+
+  if (target === "READY" && f.type === "STORE_PICKUP") await startPickupHoldInTx(tx,Number(f.order_id));
 
   if (target === "DISPATCHED") {
     await ensureCodCollection(tx, id, Number(f.order_id));

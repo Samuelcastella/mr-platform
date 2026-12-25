@@ -22,7 +22,7 @@ const origin="http://127.0.0.1:37892";
   await p.locator('[data-variant-id="'+process.env.MR_QA_VARIANT+'"]').click();
   await p.getByRole("button",{name:"Agregar al carrito"}).click();await p.locator('a[href="#/cart"]').first().click();await p.getByRole("button",{name:"Continuar compra"}).click();
   await p.locator("#name").fill(name);await p.locator("#phone").fill("00000000");await p.locator("#delivery").selectOption("Retiro en tienda");await p.locator("#payment").selectOption("CASH");
-  await p.getByRole("button",{name:"Revisar pedido"}).click();await p.getByRole("button",{name:"Crear orden, entrega y checkout"}).click();
+  await p.getByRole("button",{name:"Revisar pedido"}).click();await p.locator("#deliveryReviewConfirm").check();await p.getByRole("button",{name:"Confirmar pedido"}).click();
   await p.getByRole("button",{name:"Reanudar pedido"}).waitFor();assert(lost);
   await p.reload();await p.getByRole("button",{name:"Reanudar pedido"}).click();
   await p.getByRole("heading",{name:"Pedido recibido",exact:true}).waitFor();assert.match(await p.locator("#app").innerText(),/Pago: Efectivo · Pendiente/);

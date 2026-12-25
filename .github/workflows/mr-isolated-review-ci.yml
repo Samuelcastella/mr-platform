@@ -110,6 +110,12 @@ jobs:
           PGDATABASE: mr_paid_resolution_demo
           ENABLE_PAID_PICKUP_CANCELLATION: 'true'
         run: bun --no-env-file run scripts/qa/paid-pickup-resolution-local.ts
+      - name: Location-opt-in unpaid ready pickup hold, expiration and cash races (DEMO only)
+        env:
+          PGDATABASE: mr_pickup_hold_demo
+          ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
+          WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
+        run: bun --no-env-file run scripts/qa/pickup-hold-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo
