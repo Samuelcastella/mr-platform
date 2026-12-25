@@ -167,6 +167,44 @@ const configured = await api("/v1/fulfillment/options?department=" + encodeURICo
 ok(configured.response.status === 200, "cliente consulta opciones por departamento");
 ok(configured.body.options?.[0]?.shippingMinor === 6000 && configured.body.options?.[0]?.etaMinDays === 1, "API devuelve tarifa y ETA server-side");
 
+// Empty form values must not silently become zero-cost/same-day shipping.
+const zoneUrl = "/v1/internal/delivery-zones/" + encodeURIComponent("Cortés");
+const updateZone = (extra: any) => api(zoneUrl, {
+  method: "PUT", headers: { "content-type": "application/json", "x-internal-key": internalKey },
+  body: JSON.stringify({ serviceType: "LOCAL_DELIVERY", shippingMinor: 6000, currency: "HNL", etaMinDays: 1, etaMaxDays: 2, provider: "DEMO", ...extra })
+});
+for (const invalid of [
+  { field: "shippingMinor", value: "", error: "invalid_shipping" },
+  { field: "shippingMinor", value: false, error: "invalid_shipping" },
+  { field: "etaMinDays", value: "", error: "invalid_eta" },
+  { field: "etaMaxDays", value: false, error: "invalid_eta" },
+  { field: "etaMaxDays", value: 2147483648, error: "invalid_eta" },
+  { field: "currency", value: "USD", error: "invalid_currency" },
+  { field: "currency", value: "HNLNOTVALID", error: "invalid_currency" },
+  { field: "active", value: "false", error: "invalid_active" }
+]) {
+  const result = await updateZone({ [invalid.field]: invalid.value });
+  ok(result.response.status === 400 && result.body.error === invalid.error,
+    "zona rechaza valor inválido " + invalid.field + "=" + JSON.stringify(invalid.value));
+  const retained = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+  ok(retained.body.options?.[0]?.shippingMinor === 6000 && retained.body.options?.[0]?.etaMinDays === 1
+    && retained.body.options?.[0]?.etaMaxDays === 2 && retained.body.options?.[0]?.currency === "HNL",
+    "zona conserva configuración tras valor inválido " + invalid.field);
+}
+const afterInvalid = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+ok(afterInvalid.body.options?.[0]?.shippingMinor === 6000 && afterInvalid.body.options?.[0]?.etaMinDays === 1
+  && afterInvalid.body.options?.[0]?.currency === "HNL", "configuración válida se conserva tras entradas inválidas");
+const incompleteZone = await updateZone({ shippingMinor: null, etaMinDays: null, etaMaxDays: null });
+ok(incompleteZone.response.status === 200, "operador puede dejar tarifa desconocida");
+const incomplete = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+ok(incomplete.body.options?.[0]?.quoteRequired === true && incomplete.body.options?.[0]?.shippingMinor === null,
+  "tarifa desconocida sigue requiriendo cotización");
+const explicitFree = await updateZone({ shippingMinor: 0, etaMinDays: 0, etaMaxDays: 0 });
+ok(explicitFree.response.status === 200, "cero explícito autorizado sigue permitido");
+const free = await api("/v1/fulfillment/options?department=" + encodeURIComponent("Cortés"));
+ok(free.body.options?.[0]?.quoteRequired === false && free.body.options?.[0]?.shippingMinor === 0, "envío gratuito explícito no se confunde con tarifa desconocida");
+await updateZone({});
+
 const deliveryOrderResp = await createOrder("ci-fulfillment-order-delivery", deliveryVariant);
 const deliveryOrder = deliveryOrderResp.body.order;
 
@@ -266,6 +304,19 @@ const retry = await transitionFulfillment(deliveryFulfillment.id, "OUT_FOR_DELIV
 });
 ok(retry.response.status === 200, "FAILED puede reintentarse");
 
+// Simulate a historical state mismatch (old deployment/interruption) in this DEMO DB.
+// A rejected transition must not persist an attempt or use a sequence number.
+await db`UPDATE orders SET status='READY' WHERE id=${deliveryOrder.id}`;
+const rejectedAttempt = await api("/v1/internal/fulfillments/" + deliveryFulfillment.id + "/attempts", {
+  method: "POST", headers: { "content-type": "application/json", "x-internal-key": internalKey },
+  body: JSON.stringify({ status: "SUCCESS", reason: "DEMO transición rechazada" })
+});
+ok(rejectedAttempt.response.status === 409 && rejectedAttempt.body.error === "order_state_mismatch",
+  "intento incompatible se rechaza");
+const rejectedRows = await db`SELECT count(*)::int AS n FROM delivery_attempts WHERE fulfillment_id=${deliveryFulfillment.id}`;
+ok(rejectedRows[0].n === 1, "intento rechazado no deja entrega fantasma");
+await db`UPDATE orders SET status='SHIPPED' WHERE id=${deliveryOrder.id}`;
+
 const delivered = await api("/v1/internal/fulfillments/" + deliveryFulfillment.id + "/attempts", {
   method: "POST",
   headers: { "content-type": "application/json", "x-internal-key": internalKey },
@@ -277,6 +328,7 @@ const delivered = await api("/v1/internal/fulfillments/" + deliveryFulfillment.i
   })
 });
 ok(delivered.response.status === 201 && delivered.body.fulfillment?.status === "DELIVERED", "intento exitoso finaliza fulfillment");
+ok(delivered.body.attemptNumber === 2, "intento legítimo conserva secuencia tras rechazo");
 ok(delivered.body.fulfillment?.proofOfDelivery?.receivedBy === "Cliente CI", "proof of delivery se conserva como metadata");
 ok(delivered.body.fulfillment?.orderStatus === "DELIVERED", "fulfillment avanza Order mediante transición controlada");
 
