@@ -12,10 +12,14 @@ Estado: candidato para revisión aislada, NO publicado. Sin cambios de cuenta, p
 - 28 pruebas unitarias del panel y adaptador de correo, 237 aserciones. Ambas aplicaciones compilaron.
 - Se incorpora CI reproducible con PostgreSQL desechable, recuperación apagada y encendida, adaptador simulado. El resultado remoto corresponde a la ejecución del nuevo SHA; no se presume aprobado.
 
+## Rotura y reparación reproducida
+- ACC-05: al cambiar el correo de una cuenta y volver al anterior, la regresión con el código de #153 devolvió HTTP 200 al usar el enlace anterior (se esperaba 400). El código quedaba temporalmente inválido, pero volvía a ser utilizable. No se reprodujo en producción.
+- Corrección: un trigger transaccional PostgreSQL elimina el enlace no consumido en cualquier cambio de correo, fecha de verificación o estado de la cuenta. Respeta el orden de bloqueo usuario → recuperación. Después de la reparación pasó toda la regresión, con 400 tanto al restaurar el correo como después de desbloquear una cuenta. El trigger se instala únicamente al inicializar recuperación habilitada; si se deshabilita después de haberla importado permanece como protección de enlaces de recuperación ya existentes.
+
 ## Hallazgos (LOM)
 - ACC-01: conflicto de integración, impacto alto/probabilidad comprobada/confianza alta. Resuelto en la copia; conservar compatibilidad de navegación.
 - ACC-02: regresión no automatizada para la activación y el cambio de destinatario/bloqueo, impacto alto/confianza alta. Pruebas extendidas y CI dedicado; pendiente evidencia remota.
-- ACC-03: operación no validada: el CLI es una herramienta de operador de infraestructura, no un endpoint de personal; no habilitar emisión a un tercero desde la UI. Antes de habilitar, confirmar responsable, identidad y correo registrado/verificado, remitente autorizado y procedimiento de emisión. Implementar/confirmar la retirada de enlaces pendientes cuando cambie/revierta la identidad o el estado de cuenta, y revalidar límites de ingreso y purga de registros caducados. Riesgo de activación prematura; funcionalidad apagada hasta obtener aprobación y validar estos controles.
+- ACC-03: operación no validada: el CLI es una herramienta de operador de infraestructura, no un endpoint de personal; no habilitar emisión a un tercero desde la UI. Antes de habilitar, confirmar responsable, identidad y correo registrado/verificado, remitente autorizado y procedimiento de emisión. Revalidar límites de ingreso y purga de registros caducados. Riesgo de activación prematura; funcionalidad apagada hasta obtener aprobación y validar estos controles.
 - ACC-04: prueba en iPhone real y recepción en buzón real pendientes de autorización; el resultado de HTTP/DEMO no demuestra entrega real ni control de permisos de una persona específica.
 
 No autoriza correo real, modificación de la cuenta, activación, ni despliegue. Revisar actualización de la base, retención, límites por instancia/ingreso y proveedor antes de cualquier publicación.

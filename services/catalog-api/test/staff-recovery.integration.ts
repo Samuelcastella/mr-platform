@@ -82,10 +82,12 @@ try {
   await db`UPDATE staff_users SET email_normalized=${changedEmail}, email_verified_at=NOW() WHERE id=${staff.id}`;
   assert.equal((await recover(links.at(-1)!)).status, 400, "issued link cannot recover account with changed recipient");
   await db`UPDATE staff_users SET email_normalized=${email}, email_verified_at=NOW() WHERE id=${staff.id}`;
+  assert.equal((await recover(links.at(-1)!)).status, 400, "restoring original email does not resurrect recovery");
   assert.equal(await issue(), true);
   await db`UPDATE staff_users SET status='LOCKED' WHERE id=${staff.id}`;
   assert.equal((await recover(links.at(-1)!)).status, 400, "issued link cannot unlock account");
   await db`UPDATE staff_users SET status='ACTIVE' WHERE id=${staff.id}`;
+  assert.equal((await recover(links.at(-1)!)).status, 400, "reactivating a staff account does not resurrect recovery");
   assert.equal(await issue(), true);
   assert.equal(await issue(), true);
   const valid = links.at(-1)!;

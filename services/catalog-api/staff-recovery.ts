@@ -22,6 +22,26 @@ export async function ensureRecoverySchema(db: DB) {
       expires_at TIMESTAMPTZ NOT NULL,
       consumed_at TIMESTAMPTZ
     )`;
+  // A previously issued secret must not come back to life after an account is
+  // locked, disabled, or reverified, even if its original identity is restored.
+  // Staff row is already locked by the UPDATE, matching issue/redeem ordering.
+  await db.unsafe(`
+    CREATE OR REPLACE FUNCTION invalidate_staff_recovery_on_identity_change()
+    RETURNS TRIGGER LANGUAGE plpgsql AS $$
+    BEGIN
+      DELETE FROM staff_password_recovery WHERE user_id = NEW.id AND consumed_at IS NULL;
+      RETURN NEW;
+    END;
+    $$`);
+  await db.unsafe(`
+    CREATE OR REPLACE TRIGGER staff_recovery_identity_change
+    AFTER UPDATE OF email_normalized, email_verified_at, status ON staff_users
+    FOR EACH ROW WHEN (
+      OLD.email_normalized IS DISTINCT FROM NEW.email_normalized OR
+      OLD.email_verified_at IS DISTINCT FROM NEW.email_verified_at OR
+      OLD.status IS DISTINCT FROM NEW.status
+    )
+    EXECUTE FUNCTION invalidate_staff_recovery_on_identity_change()`);
 }
 
 // Called only from the authorized operator job, not from a public route.
