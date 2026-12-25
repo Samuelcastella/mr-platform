@@ -1,0 +1,68 @@
+name: Staff Recovery DEMO CI
+on:
+  pull_request:
+    paths:
+      - 'services/catalog-api/**'
+      - 'services/control-center/**'
+      - '.github/workflows/staff-recovery-ci.yml'
+  push:
+    branches: [main]
+jobs:
+  recovery-demo:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: recovery_demo
+          POSTGRES_PASSWORD: recovery_demo
+          POSTGRES_DB: mr_recovery_test
+        ports:
+          - '5432:5432'
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGUSER: recovery_demo
+      PGPASSWORD: recovery_demo
+      PGDATABASE: mr_recovery_test
+      ALLOW_DESTRUCTIVE_TEST_DB: 'true'
+      API_BASE_URL: http://127.0.0.1:3011
+      CONTROL_CENTER_BASE: http://127.0.0.1:3012
+      CATALOG_API_URL: http://127.0.0.1:3011
+      STAFF_RECOVERY_ORIGIN: http://127.0.0.1:3012
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - name: Mail adapter (fake fetch, no real email)
+        run: bun test services/catalog-api/test/staff-recovery-mail.test.ts
+      - name: Disabled default and disposable recovery regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAFF_RECOVERY_ENABLED=false PORT=3011 bun --no-env-file services/catalog-api/index.ts >/tmp/recovery-api.log 2>&1 &
+          API_PID=$!
+          STAFF_RECOVERY_ENABLED=false PORT=3012 bun --no-env-file services/control-center/index.ts >/tmp/recovery-cc.log 2>&1 &
+          CC_PID=$!
+          trap 'kill "$API_PID" "$CC_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do curl -fsS "$API_BASE_URL/ready" && curl -fsS "$CONTROL_CENTER_BASE/health" && break; sleep 1; done
+          curl -fsS "$API_BASE_URL/ready"
+          curl -fsS "$CONTROL_CENTER_BASE/health"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API_BASE_URL/v1/auth/recover-password")" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$CONTROL_CENTER_BASE/recover-password")" = 404
+          kill "$API_PID" "$CC_PID"
+          wait "$API_PID" "$CC_PID" 2>/dev/null || true
+          STAFF_RECOVERY_ENABLED=true PORT=3011 bun --no-env-file services/catalog-api/index.ts >/tmp/recovery-api.log 2>&1 &
+          API_PID=$!
+          STAFF_RECOVERY_ENABLED=true PORT=3012 bun --no-env-file services/control-center/index.ts >/tmp/recovery-cc.log 2>&1 &
+          CC_PID=$!
+          for attempt in {1..60}; do curl -fsS "$API_BASE_URL/ready" && curl -fsS "$CONTROL_CENTER_BASE/health" && break; sleep 1; done
+          curl -fsS "$API_BASE_URL/ready"
+          curl -fsS "$CONTROL_CENTER_BASE/health"
+          bun --no-env-file services/catalog-api/test/staff-recovery.integration.ts
