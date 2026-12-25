@@ -395,6 +395,18 @@ const run = code => vm.runInContext(code, context);
   assert.equal(run("pickupHoldNotice({status:'READY'},true,{type:'STORE_PICKUP'})"),'');
   console.log('Pickup hold display: authoritative server states only, historical and invalid fail closed.');
 
+  // The customer can review the actual destination from matching verified fulfillment;
+  // no partial/stale data or pickup leaks a historical residence address.
+  run(`globalThis.demoAddressOrder={id:77,status:'CONFIRMED',currency:'HNL',items:[]};globalThis.demoAddressFulfillment={orderId:77,orderStatus:'CONFIRMED',type:'COURIER',destination:{department:'Cortés',municipality:'Puerto Cortés',addressLine:'Barrio DEMO <img src=x>',addressReference:'Portón DEMO'}};globalThis.demoAddressDetail=verifiedOrderDetail({id:77},demoAddressOrder,demoAddressFulfillment)`);
+  assert.match(run("orderDetailView(demoAddressDetail,true)"),/Dirección registrada:[\s\S]*Barrio DEMO &lt;img src=x&gt;/);
+  assert.match(run("orderDetailView(demoAddressDetail,true)"),/Portón DEMO/);
+  assert.doesNotMatch(run("orderDetailView(demoAddressDetail,true)"),/<img src=x>/);
+  assert.doesNotMatch(run("orderDetailView(demoAddressDetail,false)"),/Barrio DEMO|Portón DEMO/);
+  run("demoAddressDetail.fulfillment.type='STORE_PICKUP'");
+  assert.doesNotMatch(run("orderDetailView(demoAddressDetail,true)"),/Barrio DEMO|Portón DEMO/);
+  assert.doesNotMatch(run("orderDetailView(verifiedOrderDetail({id:77},demoAddressOrder,{...demoAddressFulfillment,orderId:78}),true)"),/Barrio DEMO|Portón DEMO/);
+  console.log('Verified destination display: exact private tracking, escaped reversible review; pickup and stale read omit address.');
+
   // Public return page: exact historical line, quantity available and separate resolution.
   run(`returnPage={id:'88',loading:false,order:{id:88,status:'COMPLETED',items:[{id:7,quantity:2,productName:'<img src=x>',sku:'DEMO-A',variant:{size:'10',color:'Negro'}}]},returns:[],hasMore:false,error:'',notice:''}`);
   assert.match(run("returnView('88')"),/Solicitar revisión de una prenda/);

@@ -899,6 +899,11 @@ function orderDetailView(detail,verifiedDelivery=false){
  if(mode==='Entrega a domicilio'){
   const destination=[fulfillment.destination?.department,fulfillment.destination?.municipality].filter(x=>typeof x==='string'&&x).map(escapeHTML).join(' · ');
   if(destination)place='<p><b>Destino:</b> '+destination+'</p>';
+  const line=fulfillment.destination?.addressLine,reference=fulfillment.destination?.addressReference;
+  if(typeof line==='string'&&line.trim())place+='<p><b>Dirección registrada:</b> '+escapeHTML(line)+'</p>';
+  else place+='<p>Dirección pendiente de comprobar con la tienda.</p>';
+  if(typeof reference==='string'&&reference.trim())place+='<p><b>Referencia:</b> '+escapeHTML(reference)+'</p>';
+  if(['PENDING_CONFIRMATION','CONFIRMED','PROCESSING','READY'].includes(order.status))place+='<p>Si algún dato de entrega es incorrecto, pide ayuda con la referencia del pedido antes del despacho. La dirección no cambia automáticamente.</p>';
  }
  return '<div class="order-detail"><h4>Productos del pedido</h4>'+(lines?'<ul class="order-detail-lines">'+lines+'</ul>':'<p>Este pedido no tiene detalle de productos disponible. Pide ayuda con su referencia.</p>')+'<div class="order-totals"><div><span>Productos</span><span>'+historicalAmount(order.subtotalMinor,order.currency)+'</span></div><div><span>Envío registrado</span><span>'+historicalAmount(order.shippingTotalMinor,order.currency)+'</span></div>'+((Number.isSafeInteger(order.discountTotalMinor)&&order.discountTotalMinor>0)?'<div><span>Descuento registrado</span><span>'+historicalAmount(order.discountTotalMinor,order.currency)+'</span></div>':'')+((Number.isSafeInteger(order.taxTotalMinor)&&order.taxTotalMinor>0)?'<div><span>Impuesto registrado</span><span>'+historicalAmount(order.taxTotalMinor,order.currency)+'</span></div>':'')+'<div><b>Total del pedido</b><b>'+historicalAmount(order.grandTotalMinor,order.currency)+'</b></div></div><p><b>Modalidad:</b> '+mode+'</p>'+place+pickupHoldNotice(order,verifiedDelivery,fulfillment)+'</div>';
 }
@@ -912,7 +917,7 @@ function verifiedOrderDetail(ref,order,fulfillment){
  const pickupHold=verifiedPickupHold(order.pickupHold)?{state:order.pickupHold.state,expiryEnabled:order.pickupHold.expiryEnabled,readyAt:order.pickupHold.readyAt,deadlineAt:order.pickupHold.deadlineAt,durationMinutes:order.pickupHold.durationMinutes}:null;
  const items=Array.isArray(order.items)?order.items.filter(i=>i&&typeof i==='object').map(i=>({variantId:i.variantId,productName:i.productName,variant:historicalVariant(i.variant),quantity:i.quantity,currency:i.currency,unitPriceMinor:i.unitPriceMinor,lineTotalMinor:i.lineTotalMinor})):null;
  const exact=fulfillment&&String(fulfillment.orderId)===String(ref.id)&&fulfillment.orderStatus===status;
- return {order:{id,status,currency,subtotalMinor,shippingTotalMinor,discountTotalMinor,taxTotalMinor,grandTotalMinor,pickupLocationName,items,pickupHold},fulfillment:exact?{type:fulfillment.type,destination:{department:fulfillment.destination?.department,municipality:fulfillment.destination?.municipality}}:null}
+ return {order:{id,status,currency,subtotalMinor,shippingTotalMinor,discountTotalMinor,taxTotalMinor,grandTotalMinor,pickupLocationName,items,pickupHold},fulfillment:exact?{type:fulfillment.type,destination:{department:fulfillment.destination?.department,municipality:fulfillment.destination?.municipality,addressLine:fulfillment.destination?.addressLine,addressReference:fulfillment.destination?.addressReference}}:null}
 }
 function ordersView(){
  const refs=orderRefs();
@@ -1194,7 +1199,7 @@ function openMoreUnits(id,variantId){
  const reuse=old.mode==='more_units'&&old.productId===id&&Number(old.variantId||0)===Number(chosen?.id||0)&&!old.complete;
  const st=reuse?old:{kind:'product_request',mode:'more_units',productId:id,variantId:chosen?.id||null,requestKey:crypto.randomUUID(),totalQuantity:Math.min(1000,Math.max(2,prior+1))};
  sessionStorage.mrIntent=JSON.stringify(st);trackEvent('cta_click',{intent:'product_request',productId:id,variantId:chosen?.id||null,quantityRequest:true});
- go('connect');if(location.hash==='#/connect')render();
+ if(location.hash==='#/connect')render();else go('connect');
 }
 function clearQuantityIntent(){sessionStorage.removeItem('mrIntent');render()}
 function quantityIntentView(st){
