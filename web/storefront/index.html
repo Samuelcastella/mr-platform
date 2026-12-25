@@ -1047,7 +1047,7 @@ function openMoreUnits(id,variantId){
  const reuse=old.mode==='more_units'&&old.productId===id&&Number(old.variantId||0)===Number(chosen?.id||0)&&!old.complete;
  const st=reuse?old:{kind:'product_request',mode:'more_units',productId:id,variantId:chosen?.id||null,requestKey:crypto.randomUUID(),totalQuantity:Math.min(1000,Math.max(2,prior+1))};
  sessionStorage.mrIntent=JSON.stringify(st);trackEvent('cta_click',{intent:'product_request',productId:id,variantId:chosen?.id||null,quantityRequest:true});
- go('connect');if(location.hash==='#/connect')render();
+ if(location.hash==='#/connect')render();else go('connect');
 }
 function clearQuantityIntent(){sessionStorage.removeItem('mrIntent');render()}
 function quantityIntentView(st){

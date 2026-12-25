@@ -47,7 +47,19 @@ const {chromium}=require('playwright');
   await page.goto(base+'/#/product/c'+product);
   const exhausted=page.locator('[data-variant-id="'+out+'"]');await exhausted.waitFor();
   assert.equal(await exhausted.isDisabled(),true,'sold out stays disabled for purchase');
+  // Detect a route race independently of browser timing: each hash navigation
+  // must mount the quantity form once. A second render wipes fast user input.
+  await page.evaluate(()=>{
+    window.__moreUnitsMounts=0;window.__moreUnitsHashes=0;
+    window.addEventListener('hashchange',()=>window.__moreUnitsHashes++);
+    new MutationObserver(records=>{for(const rec of records)for(const node of rec.addedNodes)
+      if(node.nodeType===1&&(node.id==='moreUnitsForm'||node.querySelector('#moreUnitsForm')))window.__moreUnitsMounts++;
+    }).observe(document.querySelector('#app'),{childList:true,subtree:true});
+  });
   await page.getByRole('button',{name:'Solicitar más unidades',exact:true}).click();
+  await page.waitForFunction(()=>window.__moreUnitsHashes===1);
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.evaluate(()=>window.__moreUnitsMounts),1,'quantity form mounts once per hash navigation');
   form=await fill(9,out);await form.getByRole('button',{name:'Enviar solicitud'}).click();
   await page.getByText('Respuesta pendiente. No se hizo un pedido, cobro ni reserva.',{exact:false}).waitFor();
   await page.goto(base+'/#/requests');await page.getByText('Seguimiento de intenciones').waitFor();
