@@ -1054,7 +1054,6 @@ function quantityIntentView(st){
  const p=products.find(x=>x.id===st.productId);
  if(!p)return simple('Solicitud de unidades','El producto ya no está en el catálogo. Vuelve a cargar el catálogo para consultar.');
  const variants=p.variants||[],selected=variants.find(v=>v.id===Number(st.variantId));
- const prior=cart().find(x=>x.id===p.id&&x.variantId===selected?.id)?.q||0;
  if(st.complete)return '<section class="panel"><h2>Solicitud recibida</h2><p>Respuesta pendiente. Tu carrito no cambió; aún no se confirma stock, precio ni plazo.</p><button class="primary" type="button" onclick="go(\'requests\')">Ver mis solicitudes</button><button class="small" type="button" onclick="go(\'cart\')">Volver al carrito</button><button class="small" type="button" onclick="clearQuantityIntent()">Otras consultas</button></section>';
  const opts=variants.map(v=>`<option value="${Number(v.id)}" ${v.id===selected?.id?'selected':''}>${escapeHTML(variantLabel(v))}${v.available<1?' · Agotada':''}</option>`).join('');
  return `<section class="panel"><button class="small" type="button" onclick="go('cart')">Volver al carrito</button><button class="small" type="button" onclick="clearQuantityIntent()">Otras consultas</button><div class="eyebrow">Centro de Intenciones</div><h1>Solicitar más unidades</h1><p><b>${escapeHTML(p.name)}</b></p><p>Indica cuántas necesitas en total, incluyendo cualquier unidad que tengas en el carrito. No es una compra ni una reserva. La tienda revisará disponibilidad, precio y plazo.</p>
@@ -1062,7 +1061,7 @@ function quantityIntentView(st){
  <label>Variante exacta<select name="variantId" required ${selected?'data-preselected="true"':''}><option value="">Elige talla y color</option>${opts}</select></label>
  <label>Cantidad total solicitada<input name="totalQuantity" type="number" inputmode="numeric" min="1" max="1000" step="1" required value="${Number(st.totalQuantity)||2}"></label>
  <div class="product-help"><button type="button" class="small" onclick="setRequestedQuantity(4)">4 unidades</button><button type="button" class="small" onclick="setRequestedQuantity(6)">6 unidades</button><button type="button" class="small" onclick="setRequestedQuantity(12)">12 unidades</button></div>
- <p class="meta">${prior?`Tienes ${prior} en el carrito para la variante seleccionada. `:''}La cantidad es total, no adicional; el carrito no se modifica.</p>
+ <p class="meta">La cantidad es total, no adicional; el carrito no se modifica.</p>
  <label>Nombre<input name="name" autocomplete="name" minlength="2" maxlength="120" required></label><label>Teléfono, WhatsApp o correo<input name="contact" minlength="4" maxlength="180" required></label>
  <label>País<select name="countryCode"><option value="HN">Honduras</option><option value="US">Estados Unidos</option><option value="">Otro</option></select></label>
  <label>Detalles adicionales (opcional)<textarea name="message" maxlength="2000"></textarea></label>
@@ -1080,8 +1079,8 @@ async function submitMoreUnits(event){
  st.variantId=variantId;st.totalQuantity=totalQuantity;sessionStorage.mrIntent=JSON.stringify(st);
  button.disabled=true;result.hidden=false;result.textContent='Enviando solicitud…';
  try{
-  const response=await fetch('/api/v1/inquiries',{method:'POST',headers:{'content-type':'application/json','idempotency-key':st.requestKey},body:JSON.stringify(payload)}),j=await response.json().catch(()=>({}));
-  if(!response.ok||!j.inquiry?.id||!j.inquiry?.token){if(j.error==='idempotency_conflict')throw new Error('idempotency_conflict');if(j.error==='variant_not_available')throw new Error('variant_not_available');throw new Error('request_failed')}
+  const response=await fetch('/api/v1/inquiries/more-units',{method:'POST',headers:{'content-type':'application/json','idempotency-key':st.requestKey},body:JSON.stringify(payload)}),j=await response.json().catch(()=>({}));
+  if(!response.ok||!j.inquiry?.id||!j.inquiry?.token||j.inquiry?.moreUnits?.variantId!==variantId||j.inquiry?.moreUnits?.totalQuantity!==totalQuantity){if(j.error==='idempotency_conflict')throw new Error('idempotency_conflict');if(j.error==='variant_not_available')throw new Error('variant_not_available');throw new Error('request_failed')}
   rememberInquiry(j.inquiry,'product_request');trackEvent('intent_submit',{intent:'product_request',hasProduct:true,quantityRequest:true});st.complete=true;sessionStorage.mrIntent=JSON.stringify(st);
   result.className='intent-result ok';result.textContent='Solicitud #'+j.inquiry.id+' recibida. Respuesta pendiente. No se hizo un pedido, cobro ni reserva.';
   const history=document.createElement('button');history.type='button';history.className='small';history.textContent='Ver mis solicitudes';history.onclick=()=>go('requests');form.appendChild(history);announce('Solicitud recibida');

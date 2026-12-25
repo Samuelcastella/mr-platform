@@ -30,13 +30,13 @@ const {chromium}=require('playwright');
   }
   let form=await fill(4,available,true),aborted=false;
   const interrupted=async route=>{if(!aborted){aborted=true;const upstream=await route.fetch();assert.equal(upstream.status(),201);await route.abort('failed')}else await route.continue()};
-  await page.route('**/api/v1/inquiries',interrupted);
+  await page.route('**/api/v1/inquiries/more-units',interrupted);
   await form.getByRole('button',{name:'Enviar solicitud'}).click();
   await page.getByText('No pudimos confirmar el envío.',{exact:false}).waitFor();
   await form.getByRole('button',{name:'Enviar solicitud'}).click();
   await page.getByText('Respuesta pendiente. No se hizo un pedido, cobro ni reserva.',{exact:false}).waitFor();
-  await page.unroute('**/api/v1/inquiries',interrupted);
-  let inquiries=posts.filter(p=>p.url.endsWith('/api/v1/inquiries'));
+  await page.unroute('**/api/v1/inquiries/more-units',interrupted);
+  let inquiries=posts.filter(p=>p.url.endsWith('/api/v1/inquiries/more-units'));
   assert.equal(inquiries.length,2);assert.equal(inquiries[0].key,inquiries[1].key);
   for(const total of [6,12,5]){
    await page.goto(base+'/#/cart');
@@ -54,10 +54,10 @@ const {chromium}=require('playwright');
   assert.equal(await page.locator('b').filter({hasText:/Solicitud #/}).count(),5);
   await page.goto(base+'/#/cart');
   assert.equal(await page.locator('.cart-controls b').innerText(),'1');
-  inquiries=posts.filter(p=>p.url.endsWith('/api/v1/inquiries'));
+  inquiries=posts.filter(p=>p.url.endsWith('/api/v1/inquiries/more-units'));
   assert.deepEqual(inquiries.map(p=>p.body.moreUnits.totalQuantity),[4,4,6,12,5,9]);
   assert.deepEqual(inquiries.map(p=>p.body.moreUnits.variantId),[available,available,available,available,available,out]);
-  assert(posts.every(p=>/\/api\/v1\/(inquiries|events)$/.test(p.url)),'no POST to orders/payment');
+  assert(posts.every(p=>/\/api\/v1\/(inquiries\/more-units|events)$/.test(p.url)),'no POST to orders/payment');
   console.log('PASS storefront mobile: cart 1, totals 4/6/12/5, sold out variant 9, same key after lost response, five tracked requests, no commerce POST');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

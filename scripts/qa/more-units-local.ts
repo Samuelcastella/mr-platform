@@ -38,13 +38,14 @@ try{
  assert(rows.every(x=>x.kind==="product_request"&&x.status==="new"&&x.more_units.contactConsent&&Number(x.product_id)===Number(p.id)));
  assert.equal(rows[4].more_units.variantId,Number(out.id));assert.equal(rows[4].more_units.sku,"DEMO-7");
  const base={kind:"product_request",name:"Cliente DEMO",contact:"solicitud@example.test",countryCode:"HN",productId:Number(p.id),moreUnits:{variantId:Number(v.id),totalQuantity:7,contactConsent:true}};
- const bad=async(partial:any,status:number,error:string)=>{const r=await request("/api/v1/inquiries",{...base,moreUnits:{...base.moreUnits,...partial}});assert.equal(r.status,status);assert.equal(r.body.error,error)};
+ const bad=async(partial:any,status:number,error:string)=>{const r=await request("/api/v1/inquiries/more-units",{...base,moreUnits:{...base.moreUnits,...partial}});assert.equal(r.status,status);assert.equal(r.body.error,error)};
  for(const q of [0,-1,1.5,1001,"4"])await bad({totalQuantity:q},400,"invalid_requested_quantity");
  await bad({contactConsent:false},400,"contact_consent_required");
  await bad({variantId:Number(wrong.id)},409,"variant_not_available");
- const key=crypto.randomUUID(),two=await Promise.all([request("/api/v1/inquiries",base,key),request("/api/v1/inquiries",base,key)]);
+ const key=crypto.randomUUID(),two=await Promise.all([request("/api/v1/inquiries/more-units",base,key),request("/api/v1/inquiries/more-units",base,key)]);
  assert.deepEqual(two.map(x=>x.status).sort(),[200,201]);assert.equal(two[0].body.inquiry.id,two[1].body.inquiry.id);assert.equal(two[0].body.inquiry.token,two[1].body.inquiry.token);
- const conflict=await request("/api/v1/inquiries",{...base,moreUnits:{...base.moreUnits,totalQuantity:8}},key);assert.equal(conflict.status,409);assert.equal(conflict.body.error,"idempotency_conflict");
+ const conflict=await request("/api/v1/inquiries/more-units",{...base,moreUnits:{...base.moreUnits,totalQuantity:8}},key);assert.equal(conflict.status,409);assert.equal(conflict.body.error,"idempotency_conflict");
+ const genericReject=await request("/api/v1/inquiries",base);assert.equal(genericReject.status,400);assert.equal(genericReject.body.error,"use_quantity_request_endpoint");
  const old=await request("/api/v1/inquiries",{kind:"product_request",name:"Cliente genérico DEMO",contact:"generic@example.test",metadata:{requestedProduct:"Producto genérico"}});assert.equal(old.status,201);
  const total=await db`SELECT count(*)::int AS n FROM public_inquiries WHERE more_units IS NOT NULL`;assert.equal(total[0].n,6);
  const password="QA-"+crypto.randomUUID()+"-9x!",email="more-units-demo@example.test";
