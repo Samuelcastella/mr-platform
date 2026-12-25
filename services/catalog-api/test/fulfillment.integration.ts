@@ -524,6 +524,13 @@ ok(globalOwn.response.status===200&&globalOwn.body.data?.length>0&&globalOwn.bod
   "administrador global puede filtrar sucursal");
 ok((await api(listPath+"?locationId=bad",{headers:scopeGlobal})).response.status===400,"ubicación inválida no abre consulta global");
 
+// Remove only the synthetic newer queue rows. Other integration suites share
+// this disposable database and must not inherit the future-date crowding fixture.
+await db`DELETE FROM fulfillments WHERE order_id IN (
+  SELECT id FROM orders WHERE location_id=${otherLocation} AND idempotency_hash='DEMO'
+)`;
+await db`DELETE FROM orders WHERE location_id=${otherLocation} AND idempotency_hash='DEMO'`;
+
 if (failures) {
   console.error(failures + " fallo(s)");
   process.exit(1);
