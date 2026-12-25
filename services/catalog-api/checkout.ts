@@ -1,4 +1,5 @@
 import { expireOrderIfDueInTx } from "./orders";
+import {hasActiveCancellationReview} from "./cancellation-review";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
 
 type DB = any;
@@ -476,6 +477,11 @@ export async function handleCheckout(req: Request, url: URL, db: DB, clean: (v: 
         await writeAuditEvent(tx,{...auditActor(auth.actor),action:"payment.confirmation_requires_review",resourceType:"Payment",
           resourceId:id,locationId:Number(locationRows[0].location_id),outcome:"FAILURE",reason:"payment_order_requires_review"});
         return {error:"payment_order_requires_review",status:409};
+      }
+      if(await hasActiveCancellationReview(tx,Number(order.id))){
+        const [pickup]=await tx`SELECT 1 AS present FROM payments p JOIN orders o ON o.id=p.order_id
+          JOIN fulfillments f ON f.order_id=o.id WHERE p.id=${id} AND o.channel='WEB' AND f.type='STORE_PICKUP' AND p.method='CASH'`;
+        if(pickup)return {error:"cancellation_review_active",status:409};
       }
       if(target==="PAID"&&auth.actor.type==="USER"){
         const [webCash]=await tx`SELECT 1 AS present FROM payments p JOIN orders o ON o.id=p.order_id

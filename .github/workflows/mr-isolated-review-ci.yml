@@ -95,6 +95,11 @@ jobs:
           PGDATABASE: mr_cancel_review_demo
           MR_QA_BROWSER: webkit
         run: bun --no-env-file run scripts/qa/cancellation-review-local.ts
+      - name: Reviewed unpaid WEB pickup resolution, cash ledger and client mobile readback
+        env:
+          PGDATABASE: mr_cancel_resolution_demo
+          MR_QA_BROWSER: webkit
+        run: bun --no-env-file run scripts/qa/cancellation-resolution-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo

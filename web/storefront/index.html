@@ -741,9 +741,10 @@ function cancelView(id){
  out+='<div class="panel"><p>La solicitud pausa preparación y entrega si aún no se han realizado. No cancela automáticamente el pedido, ni cambia el pago ni registra un reembolso. El equipo debe revisar el caso.</p>';
  const active=d.review&&["REQUESTED","REVIEWING"].includes(d.review.status);
  if(d.review){
-   const label={REQUESTED:'Solicitud recibida',REVIEWING:'En revisión',WITHDRAWN:'Solicitud retirada'}[d.review.status]||'Por comprobar';
+   const label={REQUESTED:'Solicitud recibida',REVIEWING:'En revisión',WITHDRAWN:'Solicitud retirada',RESOLVED_UNPAID:'Pedido cancelado sin cobro'}[d.review.status]||'Por comprobar';
    out+='<h3>'+escapeHTML(label)+'</h3><p>Motivo: '+escapeHTML(CANCEL_REASONS[d.review.reasonCode]||'Otro motivo')+'</p><p>Referencia: '+escapeHTML(d.review.id)+'</p>';
    if(active)out+='<p>Preparación y entrega en pausa. Aún no hay cancelación ni reembolso confirmado.</p>';
+   else if(d.review.status==='RESOLVED_UNPAID')out+='<p>La tienda verificó que no recibió dinero. El pedido está cancelado y no hay reembolso pendiente.</p>';
    else if(d.review.status==='WITHDRAWN')out+='<p>Retiraste la solicitud. La tienda puede continuar con tu pedido.</p>';
  }
  if(pending){
@@ -752,7 +753,7 @@ function cancelView(id){
    out+='<form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',false)"><div class="field"><label for="cancelReason">Motivo</label><select id="cancelReason" required><option value="">Selecciona</option>'+Object.entries(CANCEL_REASONS).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></div><label><input type="checkbox" id="cancelConfirmed" required> Solicito que el equipo revise la cancelación completa de mi pedido.</label><button class="primary" type="submit">Enviar solicitud de cancelación</button></form>';
  }else if(d.canWithdraw&&active){
    out+='<form class="return-form" onsubmit="submitCancelReview(event,'+Number(id)+',true)"><label><input type="checkbox" id="cancelConfirmed" required> Quiero retirar mi solicitud y entiendo que la tienda podrá continuar este pedido.</label><button class="small" type="submit">Retirar mi solicitud</button></form>';
- }else if(!active)out+='<p>El pedido no admite una nueva solicitud previa a la entrega en este momento.</p><a href="#/connect">Pedir ayuda</a>';
+ }else if(!active&&d.review?.status!=='RESOLVED_UNPAID')out+='<p>El pedido no admite una nueva solicitud previa a la entrega en este momento.</p><a href="#/connect">Pedir ayuda</a>';
  return out+'<p><button class="small" onclick="loadCancelReview('+Number(id)+')">Actualizar estado</button></p></div></section>';
 }
 async function loadCancelReview(id,notice='',error=''){
@@ -765,7 +766,7 @@ async function loadCancelReview(id,notice='',error=''){
    if(seq!==cancelReadSequence)return;
    const exact=d&&Object.hasOwn(d,'review')&&typeof d.canRequest==='boolean';
    if(exact){const attempt=cancelPending(id);
-     if(attempt&&d.review&&((attempt.action==='request'&&['REQUESTED','REVIEWING'].includes(d.review.status)&&d.review.reasonCode===attempt.reasonCode)||(attempt.action==='withdraw'&&d.review.id===attempt.reviewId&&d.review.status==='WITHDRAWN')))sessionStorage.removeItem(cancelKey(id));
+     if(attempt&&d.review&&((attempt.action==='request'&&['REQUESTED','REVIEWING','RESOLVED_UNPAID'].includes(d.review.status)&&d.review.reasonCode===attempt.reasonCode)||(attempt.action==='withdraw'&&d.review.id===attempt.reviewId&&['WITHDRAWN','RESOLVED_UNPAID'].includes(d.review.status))))sessionStorage.removeItem(cancelKey(id));
      saveOrderRefs(orderRefs().map(o=>String(o.id)===String(id)&&o.token===ref.token?{...o,cancellationReviewStatus:d.review?.status||null}:o));
    }
    cancelReviewPage={id:String(id),loading:false,data:exact?d:null,notice,error};
@@ -787,7 +788,7 @@ async function resumeCancelReview(id){
    const withdrawing=attempt.action==='withdraw';
    const res=await fetch('/api/v1/orders/'+encodeURIComponent(id)+'/cancellation-review'+(withdrawing?'/withdraw':''),{method:'POST',headers:{'content-type':'application/json','idempotency-key':attempt.key},body:JSON.stringify({orderToken:ref.token,confirmed:true,...(withdrawing?{reviewId:attempt.reviewId}:{reasonCode:attempt.reasonCode})})});
    const d=await res.json();
-   if(res.ok&&d.review){sessionStorage.removeItem(cancelKey(id));notice=withdrawing?'Retiro de solicitud registrado. Consulta el estado actual.':'Solicitud registrada. Espera la revisión; no es una cancelación ni un reembolso.'}
+   if(res.ok&&d.review){sessionStorage.removeItem(cancelKey(id));notice=d.review.status==='RESOLVED_UNPAID'?'Consulta el cierre confirmado del pedido.':withdrawing?'Retiro de solicitud registrado. Consulta el estado actual.':'Solicitud registrada. Espera la revisión; no es una cancelación ni un reembolso.'}
    else if(Object.hasOwn(CANCEL_ERRORS,d.error)){error=CANCEL_ERRORS[d.error];sessionStorage.removeItem(cancelKey(id))}
    else error='No pudimos confirmar el resultado. Comprueba el mismo intento.';
  }catch{error='Se interrumpió la conexión. Comprueba el mismo intento.'}

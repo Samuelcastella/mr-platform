@@ -1711,9 +1711,10 @@ async function cancellationReviewPage(url:URL,session:Session){
  const locs=Array.isArray(r.body.locations)?r.body.locations:[],rows=Array.isArray(r.body.data)?r.body.data:[];
  const options=locs.map((l:any)=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(r.body.locationId)?"selected":"")+'>'+esc(l.name)+'</option>').join("");
  const labels:Record<string,string>={CHANGED_MIND:"Cambió de decisión",CANNOT_PICK_UP:"No puede retirar",DELIVERY_CHANGE:"Cambio de entrega",ORDER_ERROR:"Error en pedido",OTHER:"Otro motivo"};
- const status:Record<string,string>={REQUESTED:"Pendiente de revisión",REVIEWING:"En revisión",WITHDRAWN:"Retirada por cliente"};
+ const status:Record<string,string>={REQUESTED:"Pendiente de revisión",REVIEWING:"En revisión",WITHDRAWN:"Retirada por cliente",RESOLVED_UNPAID:"Cerrada sin cobro"};
+ const unpaidForm=(d:any)=>'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/resolve-unpaid" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><input type="hidden" name="amountMinor" value="'+Number(d.amountMinor)+'"><label>Referencia de verificación<input name="reference" minlength="3" maxlength="120" required></label><label><input type="checkbox" name="confirmed" value="yes" required> Comprobé que no se recibió dinero, no se entregó la mercancía y revisé el importe '+esc(hnlMinor(d.amountMinor,d.currency))+'. Se liberará la reserva; no se registrará un reembolso.</label><button>Cerrar sin cobro</button></form>';
  const cards=rows.map((d:any)=>'<article id="cancel-review-'+Number(d.id)+'" class="item"><h2>'+esc(d.orderNumber)+'</h2><p>'+esc(status[d.status]||d.status)+' · '+esc(labels[d.reasonCode]||"Otro motivo")+'</p><p>Importe del pedido: '+esc(hnlMinor(d.amountMinor,d.currency))+' · Pago: '+esc(d.paymentStatus||"Sin registro")+' · Entrega: '+esc(d.fulfillmentStatus||"Sin registro")+'</p>'+
- (d.status==="REQUESTED"?'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/acknowledge" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><label><input type="checkbox" name="confirmed" value="yes" required> Revisaré el pago y el pedido; la pausa seguirá activa.</label><button>Iniciar revisión</button></form>':d.status==="REVIEWING"?'<p>Revisión registrada. Falta resolución autorizada; no cancelar, entregar ni reembolsar automáticamente.</p>':'<p>El cliente retiró la solicitud. Se reanudan los estados normales del pedido.</p>')+'</article>').join("");
+ (d.status==="REQUESTED"?'<form method="post" action="/cancellation-reviews/'+Number(d.id)+'/acknowledge" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(r.body.locationId)+'"><label><input type="checkbox" name="confirmed" value="yes" required> Revisaré el pago y el pedido; la pausa seguirá activa.</label><button>Iniciar revisión</button></form>':d.status==="REVIEWING"?'<p>Revisión registrada. Falta resolución autorizada; no cancelar, entregar ni reembolsar automáticamente.</p>'+(d.canResolveUnpaid?unpaidForm(d):""):d.status==="RESOLVED_UNPAID"?'<p>Pedido cancelado tras verificar ausencia de cobro. Reserva liberada; sin reembolso.</p>'+ (d.resolution?'<p>Constancia #'+Number(d.resolution.id)+' · Referencia: '+esc(d.resolution.reference)+'</p>':'<p>Constancia no disponible; consultar auditoría.</p>'):'<p>El cliente retiró la solicitud. Se reanudan los estados normales del pedido.</p>')+'</article>').join("");
  return html(shell(heading+opsNotice(url)+'<form method="get" action="/cancellation-reviews" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar solicitudes</button></form><section class="queue">'+(cards||'<p>'+(q?"No hay solicitudes registradas.":"Selecciona una ubicación.")+'</p>')+'</section>',session));
 }
 
@@ -3049,6 +3050,16 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
     if(url.pathname==="/vendor-review"&&req.method==="GET")return html(await vendorReviewPage(url,session));
     if(url.pathname==="/purchases"&&req.method==="GET")return html(await purchasesPage(url,session));
     if(url.pathname==="/cancellation-reviews"&&req.method==="GET")return cancellationReviewPage(url,session);
+    const unpaidResolutionMatch=url.pathname.match(/^\/cancellation-reviews\/(\d+)\/resolve-unpaid$/);
+    if(unpaidResolutionMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(unpaidResolutionMatch[1]),locationId=Number(fd.get("locationId"));
+      const amountMinor=Number(fd.get("amountMinor"));
+      const r=await api("/v1/internal/cancellation-reviews/"+id+"/resolve-unpaid",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{confirmed:true,amountMinor,currency:"HNL",reference:String(fd.get("reference")||"").trim()}});
+      return redirect("/cancellation-reviews?locationId="+locationId+"&n="+(r.response?.ok&&r.body?.resolution?"action":"error"));
+    }
     const cancelReviewMatch=url.pathname.match(/^\/cancellation-reviews\/(\d+)\/acknowledge$/);
     if(cancelReviewMatch&&req.method==="POST"){
       const fd=await req.formData();

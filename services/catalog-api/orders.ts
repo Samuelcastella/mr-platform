@@ -154,7 +154,7 @@ async function loadOrder(db: DB, id: number) {
   return mapOrder(rows[0], items, reservations);
 }
 
-async function releaseReservations(tx: DB, orderId: number, status: "RELEASED" | "EXPIRED") {
+export async function releaseReservations(tx: DB, orderId: number, status: "RELEASED" | "EXPIRED") {
   const reservations = await tx`
     SELECT id, variant_id, location_id, quantity
     FROM inventory_reservations
