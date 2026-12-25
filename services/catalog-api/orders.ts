@@ -1,4 +1,5 @@
 import { hasActiveCancellationReview } from "./cancellation-review";
+import { parseReservationLocation, resolveReservationLocation } from "./reservation-location";
 import { auditActor, authorizeInternal, writeAuditEvent, readStaffSession, requireStaffPermission, permissionAllowed, type StaffActor } from "./auth";
 
 type DB = any;
@@ -42,7 +43,8 @@ function orderNumber() {
 
 function canonicalize(body: any, clean: (v: unknown, max: number) => string) {
   const channel = clean(body?.channel, 24).toUpperCase() || "WEB";
-  const locationId = Number(body?.locationId);
+  const locationId = parseReservationLocation(body?.locationId);
+  if (locationId === undefined) return { error: "invalid_location" as const };
   const customerName = clean(body?.customer?.name, 120);
   const customerPhone = clean(body?.customer?.phone, 80);
   const aggregated = new Map<number, number>();
@@ -67,7 +69,7 @@ function canonicalize(body: any, clean: (v: unknown, max: number) => string) {
   return {
     value: {
       channel,
-      locationId: Number.isSafeInteger(locationId) && locationId > 0 ? locationId : null,
+      locationId,
       customer: {
         name: customerName || null,
         phone: customerPhone || null
@@ -510,15 +512,10 @@ async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number
 
   try {
     const created = await db.begin(async (tx: DB) => {
-      let locationId = normalized.value.locationId;
-      if (locationId) {
-        const locations = await tx`SELECT id FROM locations WHERE id = ${locationId} AND active LIMIT 1`;
-        if (!locations.length) return { error: "invalid_location", status: 400 };
-      } else {
-        const locations = await tx`SELECT id FROM locations WHERE active ORDER BY id LIMIT 1`;
-        if (!locations.length) return { error: "no_active_location", status: 409 };
-        locationId = Number(locations[0].id);
-      }
+      const locationId = await resolveReservationLocation(tx, normalized.value.locationId);
+      if (locationId === null) return normalized.value.locationId === null
+        ? { error: "no_active_location", status: 409 }
+        : { error: "invalid_location", status: 400 };
 
       const lineSnapshots: any[] = [];
       let currency: string | null = null;

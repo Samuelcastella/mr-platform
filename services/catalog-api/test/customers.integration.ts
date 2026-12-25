@@ -234,6 +234,49 @@ const address2 = await api(`/v1/internal/customers/${firstId}/addresses`, {
 });
 ok(address2.response.status === 201, "agrega segunda dirección y la hace predeterminada");
 
+// DEMO privacy: unauthenticated/CSRF-less PATCH must not disclose that an
+// identifier is valid. The authenticated owner's lookup semantics stay unchanged.
+const contactRoute = "/v1/internal/customer-contacts/" + Number(email.body.contact?.id);
+const addressRoute = "/v1/internal/customer-addresses/" + Number(address1.body.address?.id);
+for (const [route,missing] of [
+  [contactRoute,"/v1/internal/customer-contacts/999999999"],
+  [addressRoute,"/v1/internal/customer-addresses/999999999"]
+]){
+  const unauthOptions = {method:"PATCH",headers:{"content-type":"application/json"},body:"{}"};
+  const unauthKnown = await api(route,unauthOptions);
+  const unauthMissing = await api(missing,unauthOptions);
+  ok(unauthKnown.response.status===401&&unauthMissing.response.status===401&&
+     unauthKnown.body.error===unauthMissing.body.error,
+     "PATCH sin acceso no enumera IDs: "+route+" ("+unauthKnown.response.status+"/"+unauthMissing.response.status+")");
+  const csrfOptions = {method:"PATCH",headers:{cookie:admin.cookie,"content-type":"application/json"},body:"{}"};
+  const csrfKnown = await api(route,csrfOptions);
+  const csrfMissing = await api(missing,csrfOptions);
+  ok(csrfKnown.response.status===403&&csrfMissing.response.status===403&&
+     csrfKnown.body.error==="csrf_required"&&csrfMissing.body.error==="csrf_required",
+     "PATCH sin CSRF no enumera IDs: "+route+" ("+csrfKnown.response.status+"/"+csrfMissing.response.status+")");
+  const authorizedMissing=await api(missing,{method:"PATCH",headers:staffHeaders(admin),body:"{}"});
+  ok(authorizedMissing.response.status===404,"PATCH autorizado conserva 404 para ID ausente");
+}
+// Only an upstream verification fixture establishes verification; editing is
+// not a verification method and must not inherit proof from another destination.
+const emailId=Number(email.body.contact?.id);
+await db`UPDATE customer_contacts SET verified_at='2026-12-01T00:00:00Z' WHERE id=${emailId}`;
+const labelEdit=await api(contactRoute,{method:"PATCH",headers:staffHeaders(admin),
+  body:JSON.stringify({label:"Correo principal",value:"maria.cliente@example.com"})});
+ok(labelEdit.response.status===200&&labelEdit.body.contact?.verifiedAt!=null,
+  "cambio de etiqueta/formato equivalente conserva verificación del mismo destino");
+const destinationEdit=await api(contactRoute,{method:"PATCH",headers:staffHeaders(admin),
+  body:JSON.stringify({value:"otro-destino@example.test"})});
+ok(destinationEdit.response.status===200&&destinationEdit.body.contact?.verifiedAt===null,
+  "cambio de destino revoca evidencia de verificación anterior");
+await db`UPDATE customer_contacts SET verified_at='2026-12-01T00:00:00Z' WHERE id=${emailId}`;
+const channelEdit=await api(contactRoute,{method:"PATCH",headers:staffHeaders(admin),
+  body:JSON.stringify({type:"OTHER"})});
+ok(channelEdit.response.status===200&&channelEdit.body.contact?.verifiedAt===null,
+  "cambio de tipo revoca evidencia incluso con texto normalizado igual");
+const storedVerification=await db`SELECT verified_at FROM customer_contacts WHERE id=${emailId}`;
+ok(storedVerification[0]?.verified_at===null,"revocación de evidencia persiste en PostgreSQL");
+
 const detail = await api(`/v1/internal/customers/${firstId}`, {
   headers: { cookie: admin.cookie }
 });

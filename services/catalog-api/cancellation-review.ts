@@ -1,3 +1,4 @@
+import {handlePaidCancellation,paidCancellationView,paidAuthorizationActive} from "./paid-cancellation";
 import {auditActor,permissionAllowed,readStaffSession,requireStaffPermission,writeAuditEvent} from "./auth";
 import {releaseReservations} from "./orders";
 type DB=any;
@@ -68,7 +69,7 @@ const eligible=(o:any)=>Boolean(o&&o.channel==="WEB"&&["CONFIRMED","PROCESSING",
 async function latest(db:DB,id:number){
  return (await db`SELECT * FROM cancellation_reviews WHERE order_id=${id} ORDER BY id DESC LIMIT 1`)[0];
 }
-const customerView=(o:any,r:any)=>({review:map(r),canRequest:r?.status!=="RESOLVED_UNPAID"&&eligible(o)&&!active(r),canWithdraw:active(r)&&eligible(o),orderStatus:r?.status==="RESOLVED_UNPAID"?"CANCELLED":o.status});
+const customerView=async(db:DB,o:any,r:any)=>{const authorized=r?await paidAuthorizationActive(db,Number(r.id)):false;return {review:map(r),cashResolutionAuthorized:authorized,canRequest:!['RESOLVED_UNPAID','RESOLVED_CASH'].includes(r?.status)&&eligible(o)&&!active(r),canWithdraw:!authorized&&active(r)&&eligible(o),orderStatus:['RESOLVED_UNPAID','RESOLVED_CASH'].includes(r?.status)?'CANCELLED':o.status}};
 // The narrower unpaid path is deliberately not a refund or financial policy.
 // Payment and delivery evidence must be completely absent. Reservation lines
 // must agree in both directions; a missing/extra line causes manual review.
@@ -161,7 +162,7 @@ export async function handleCancellationReview(req:Request,url:URL,db:DB){
    const token=url.searchParams.get("token")||"";
    if(!token||token.length>80)return json({error:"token_required"},401);
    const o=await orderState(db,id);if(!o||o.public_token!==token||o.channel!=="WEB")return json({error:"not_found"},404);
-   return json(customerView(o,await latest(db,id)));
+   return json(await customerView(db,o,await latest(db,id)));
   }
   if(req.method!=="POST")return json({error:"method_not_allowed"},405);
   if(Number(req.headers.get("content-length")||0)>8192)return json({error:"payload_too_large"},413);
@@ -179,7 +180,7 @@ export async function handleCancellationReview(req:Request,url:URL,db:DB){
     if(!r)return {error:"not_found",status:404};
     // Replaying a withdrawn ID is harmless, even if another request is now active.
     if(r.status==="WITHDRAWN")return {ok:true,created:false,o,r};
-    if(!eligible(o)||!active(r))return {error:"review_not_withdrawable",status:409};
+    if(!eligible(o)||!active(r)||await paidAuthorizationActive(tx,Number(r.id)))return {error:"review_not_withdrawable",status:409};
     const [updated]=await tx`UPDATE cancellation_reviews SET status='WITHDRAWN',withdrawn_at=clock_timestamp() WHERE id=${r.id} RETURNING *`;
     await writeAuditEvent(tx,{actorType:"SYSTEM",actorService:"customer_order_token",action:"cancellation_review.withdrawn",resourceType:"CancellationReview",resourceId:String(r.id),locationId:Number(o.location_id),outcome:"SUCCESS"});
     return {ok:true,created:false,o,r:updated};
@@ -207,7 +208,7 @@ export async function handleCancellationReview(req:Request,url:URL,db:DB){
   if(outcome.error)return json(outcome,outcome.status||409);
   const current=await latest(db,id);
   // Keep the receipt for the exact replay while reporting current eligibility.
-  return json({...customerView(outcome.o,current),review:map(outcome.r),currentReview:map(current)},outcome.created?201:200);
+  return json({...await customerView(db,outcome.o,current),review:map(outcome.r),currentReview:map(current)},outcome.created?201:200);
  }
  const base="/v1/internal/cancellation-reviews";
  if(url.pathname===base){
@@ -226,9 +227,11 @@ export async function handleCancellationReview(req:Request,url:URL,db:DB){
   const data=await Promise.all(rows.map(async(r:any)=>({...map(r),orderId:Number(r.order_id),orderNumber:r.order_number,orderStatus:r.order_status,
     amountMinor:Number(r.grand_total_minor),currency:r.currency,paymentStatus:r.payment_status,fulfillmentStatus:r.fulfillment_status,
     resolution:r.resolution_id?{id:Number(r.resolution_id),reference:r.resolution_reference,recordedAt:r.resolution_recorded_at}:null,
-    canResolveUnpaid:canConfirm&&r.status==="REVIEWING"&&(await unpaidSnapshot(db,Number(r.order_id)))?.eligible===true})));
+    canResolveUnpaid:canConfirm&&r.status==="REVIEWING"&&(await unpaidSnapshot(db,Number(r.order_id)))?.eligible===true,
+    ...await paidCancellationView(db,r,actor,loc)})));
   return json({locations,locationId:loc,data});
  }
+ const paidResponse=await handlePaidCancellation(req,url,db);if(paidResponse)return paidResponse;
  const resolution=url.pathname.match(/^\/v1\/internal\/cancellation-reviews\/(\d+)\/resolve-unpaid$/);
  if(resolution){
   if(req.method!=="POST")return json({error:"method_not_allowed"},405);

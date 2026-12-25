@@ -1,5 +1,5 @@
 import { insertCatalogImage, parseCatalogPhoto, photoKeyPattern, readCatalogJson, serveCatalogPhoto } from "./catalog-photos";
-import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
+import { auditActor, authorizeInternal, permissionAllowed, requireStaffPermission, writeAuditEvent } from "./auth";
 import { validCommercialModel, validProductCondition } from "./product-classification";
 
 const json = (body: unknown, status = 200) =>
@@ -75,7 +75,7 @@ export async function handleInternalCatalog(
 
     const rows = await db`
       SELECT
-        p.id, p.name, p.slug, p.description, p.category, p.brand,
+        p.id, p.name, p.slug, p.description, p.public_description, p.category, p.brand,
         p.status, p.commercial_model, p.default_condition,
         p.created_at, p.updated_at,
         COALESCE(
@@ -128,6 +128,11 @@ export async function handleInternalCatalog(
     const name = clean(body.name, 180);
     const slug = slugify(clean(body.slug, 180) || name);
     const description = clean(body.description, 4000) || null;
+    const publicDescription=body.publicDescription==null?null:
+      typeof body.publicDescription==="string"&&body.publicDescription.length<=1200?body.publicDescription.trim()||null:undefined;
+    if(publicDescription===undefined)return json({error:"invalid_public_description"},400);
+    if(publicDescription&&body.publicDescriptionConfirmed!==true)return json({error:"public_description_confirmation_required"},400);
+
     const category = clean(body.category, 120) || null;
     const brand = clean(body.brand, 120) || null;
     const imageUrl = clean(body.imageUrl, 1000) || null;
@@ -200,14 +205,14 @@ export async function handleInternalCatalog(
     const result = await db.begin(async (tx: any) => {
       const productRows = await tx`
         INSERT INTO products(
-          name,slug,description,category,brand,status,commercial_model,default_condition
+          name,slug,description,public_description,category,brand,status,commercial_model,default_condition
         )
         VALUES(
-          ${name},${slug},${description},${category},${brand},${status},
+          ${name},${slug},${description},${publicDescription},${category},${brand},${status},
           ${commercialModel},${defaultCondition}
         )
         RETURNING
-          id,name,slug,status,commercial_model,default_condition,created_at,updated_at`;
+          id,name,slug,status,public_description,commercial_model,default_condition,created_at,updated_at`;
       const product = productRows[0];
       const location = variants.some(v => v.stock > 0) ? await defaultLocation(tx) : null;
       const created: any[] = [];
@@ -264,6 +269,36 @@ export async function handleInternalCatalog(
     });
 
     return json(result, 201);
+  }
+
+  const publicMatch=url.pathname.match(/^\/v1\/internal\/catalog\/products\/(\d+)\/public-description$/);
+  if(publicMatch){
+    if(req.method!=="PATCH")return json({error:"method_not_allowed"},405);
+    const auth=await requireStaffPermission(req,db,"catalog.write",{requireCsrf:true});
+    if(!auth.ok)return auth.response;
+    const id=Number(publicMatch[1]);if(!Number.isSafeInteger(id)||id<1)return json({error:"not_found"},404);
+    if(Number(req.headers.get("content-length")||0)>16384)return json({error:"payload_too_large"},413);
+    let body:any;try{const raw=await req.text();if(new TextEncoder().encode(raw).length>16384)return json({error:"payload_too_large"},413);body=JSON.parse(raw)}catch{return json({error:"invalid_json"},400)}
+    if(body?.confirmed!==true||typeof body.publicDescription!=="string"||body.publicDescription.length>1200||
+      !(body.expectedPublicDescription===null||(typeof body.expectedPublicDescription==="string"&&body.expectedPublicDescription.length<=1200)))
+      return json({error:"public_description_confirmation_required"},400);
+    const next=body.publicDescription.trim()||null,expected=body.expectedPublicDescription;
+    try{
+      const result=await db.begin(async(tx:any)=>{
+        const [prior]=await tx`SELECT id,status,public_description FROM products WHERE id=${id} FOR UPDATE`;
+        if(!prior)return {error:"not_found",status:404};
+        if(prior.status==="active"&&!permissionAllowed(auth.actor.grants,"catalog.publish"))return {error:"forbidden",status:403};
+        if(prior.public_description!==expected){
+          if(prior.public_description===next)return {product:prior,replayed:true};
+          return {error:"public_description_conflict",status:409};
+        }
+        if(prior.public_description===next)return {product:prior,replayed:true};
+        const [product]=await tx`UPDATE products SET public_description=${next},updated_at=NOW() WHERE id=${id} RETURNING id,status,public_description,updated_at`;
+        await writeAuditEvent(tx,{...auditActor(auth.actor),action:"catalog.public_description_updated",resourceType:"Product",resourceId:id,outcome:"SUCCESS",metadata:{published:prior.status==="active",changed:true,characters:next?.length||0}});
+        return {product,replayed:false};
+      });
+      return json(result,result.error?result.status:200);
+    }catch{return json({error:"public_description_result_unknown"},409)}
   }
 
   const productMatch = url.pathname.match(/^\/v1\/internal\/catalog\/products\/(\d+)$/);
