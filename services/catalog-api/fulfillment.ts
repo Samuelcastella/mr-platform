@@ -915,13 +915,18 @@ export async function handleFulfillment(
       return json({ error: "invalid_json" }, 400);
     }
 
-    const rawDepartment = decodeURIComponent(zoneRoute[1]);
+    let rawDepartment: string;
+    try { rawDepartment = decodeURIComponent(zoneRoute[1]); }
+    catch { return json({ error: "invalid_department" }, 400); }
     const department = normalizeDepartment(rawDepartment, clean);
     const serviceType = clean(body?.serviceType, 32).toUpperCase();
-    const shippingMinor = body?.shippingMinor == null ? null : Number(body.shippingMinor);
-    const etaMinDays = body?.etaMinDays == null ? null : Number(body.etaMinDays);
-    const etaMaxDays = body?.etaMaxDays == null ? null : Number(body.etaMaxDays);
-    const currency = clean(body?.currency, 3).toUpperCase() || "HNL";
+    // Null/omitted is unquoted. Empty strings, booleans and other coercible
+    // values are not explicit numeric shipping commitments.
+    const shippingMinor = body?.shippingMinor ?? null;
+    const etaMinDays = body?.etaMinDays ?? null;
+    const etaMaxDays = body?.etaMaxDays ?? null;
+    const currency = body?.currency == null ? "HNL" :
+      typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
     const provider = clean(body?.provider, 120) || null;
     const notes = clean(body?.notes, 500) || null;
     const active = body?.active !== false;
@@ -930,13 +935,19 @@ export async function handleFulfillment(
     if (!["LOCAL_DELIVERY", "COURIER"].includes(serviceType)) {
       return json({ error: "invalid_service_type" }, 400);
     }
+    if (body?.active !== undefined && typeof body.active !== "boolean") {
+      return json({ error: "invalid_active" }, 400);
+    }
+    if (currency !== "HNL") {
+      return json({ error: "invalid_currency" }, 400);
+    }
     if (shippingMinor != null && (!Number.isSafeInteger(shippingMinor) || shippingMinor < 0)) {
       return json({ error: "invalid_shipping" }, 400);
     }
-    if (etaMinDays != null && (!Number.isSafeInteger(etaMinDays) || etaMinDays < 0)) {
+    if (etaMinDays != null && (!Number.isSafeInteger(etaMinDays) || etaMinDays < 0 || etaMinDays > 2147483647)) {
       return json({ error: "invalid_eta" }, 400);
     }
-    if (etaMaxDays != null && (!Number.isSafeInteger(etaMaxDays) || etaMaxDays < 0)) {
+    if (etaMaxDays != null && (!Number.isSafeInteger(etaMaxDays) || etaMaxDays < 0 || etaMaxDays > 2147483647)) {
       return json({ error: "invalid_eta" }, 400);
     }
     if (etaMinDays != null && etaMaxDays != null && etaMaxDays < etaMinDays) {
@@ -1170,15 +1181,6 @@ export async function handleFulfillment(
         WHERE fulfillment_id = ${fulfillmentId}`;
       const attemptNumber = Number(seq[0]?.next || 1);
 
-      await tx`
-        INSERT INTO delivery_attempts(
-          fulfillment_id, attempt_number, status, reason, proof, actor
-        )
-        VALUES(
-          ${fulfillmentId}, ${attemptNumber}, ${attemptStatus}, ${reason},
-          ${JSON.stringify(proof)}::jsonb, ${actorLabel}
-        )`;
-
       const target = attemptStatus === "SUCCESS" ? "DELIVERED" : "FAILED";
       const transition: any = await transitionFulfillmentInTx(
         tx,
@@ -1189,6 +1191,17 @@ export async function handleFulfillment(
         proof
       );
       if (transition.error) return transition;
+
+      // Returning a structured error from a transaction callback commits any
+      // prior writes. Record the attempt only after its transition succeeds.
+      await tx`
+        INSERT INTO delivery_attempts(
+          fulfillment_id, attempt_number, status, reason, proof, actor
+        )
+        VALUES(
+          ${fulfillmentId}, ${attemptNumber}, ${attemptStatus}, ${reason},
+          ${JSON.stringify(proof)}::jsonb, ${actorLabel}
+        )`;
 
       if (attemptStatus === "SUCCESS" && codCollected) {
         const collections = await tx`
