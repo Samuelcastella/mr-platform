@@ -466,6 +466,64 @@ const oldRetry=await api("/v1/fulfillments",{method:"POST",headers:{"content-typ
 ok(oldRetry.response.status===200&&oldRetry.body.replayed===true,"replay histórico con dirección residual conserva entrega original");
 const oldRow=await db`SELECT count(*)::int n,min(address_line) line FROM fulfillments WHERE order_id=${pickupOrder.id}`;
 ok(oldRow[0]?.n===1&&oldRow[0]?.line==="DEMO","no se reescribe ni duplica una entrega histórica");
+// DEMO: 101 newer shipments at another location test filtering before LIMIT.
+// The scoped operator must not receive an empty list just because foreign rows
+// occupy the most recent page.
+const otherLocation = Number((await db`
+  INSERT INTO locations(name,country_code,type,active) VALUES('Sucursal logística DEMO B','HN','store',TRUE)
+  RETURNING id`)[0].id);
+const scopeTag = crypto.randomUUID();
+await db`
+  INSERT INTO orders(order_number,public_token,channel,status,currency,location_id,idempotency_key,idempotency_hash,created_at)
+  SELECT ${scopeTag} || '-order-' || g, ${scopeTag} || '-token-' || g, 'WEB','PENDING_CONFIRMATION','HNL',
+    ${otherLocation},${scopeTag} || '-order-idem-' || g,'DEMO',NOW()+INTERVAL '1 day'
+  FROM generate_series(1,101) g`;
+await db`
+  INSERT INTO fulfillments(public_token,order_id,type,provider,tracking_reference,idempotency_key,idempotency_hash,created_at)
+  SELECT ${scopeTag} || '-ful-token-' || id,id,'STORE_PICKUP','DEMO',${scopeTag} || '-ref-' || id,
+    ${scopeTag} || '-ful-idem-' || id,'DEMO',NOW()+INTERVAL '1 day'
+  FROM orders WHERE location_id=${otherLocation}`;
+const [foreign] = await db`SELECT f.id FROM fulfillments f JOIN orders o ON o.id=f.order_id WHERE o.location_id=${otherLocation} LIMIT 1`;
+async function scopeStaff(role: string, location: number | null) {
+  const email = role.toLowerCase() + "-" + scopeTag + "@example.test";
+  const password = "DEMO-" + crypto.randomUUID() + "-A9!";
+  const hash = await Bun.password.hash(password, { algorithm: "argon2id" });
+  const [{id}] = await db`INSERT INTO staff_users(email_normalized,display_name,password_hash,status,email_verified_at)
+    VALUES(${email},'DEMO logística',${hash},'ACTIVE',NOW()) RETURNING id`;
+  const [r] = await db`SELECT id FROM roles WHERE code=${role}`;
+  await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type,scope_location_id)
+    VALUES(${id},${r.id},${location === null ? "GLOBAL" : "LOCATION"},${location})`;
+  const login = await api("/v1/auth/login", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({email,password})});
+  ok(login.response.status === 200, "sesión DEMO " + role);
+  return { cookie: (login.response.headers.get("set-cookie") || "").split(";")[0] };
+}
+const scopeOperator = await scopeStaff("FULFILLMENT_OPERATOR",locationId);
+const scopeManager = await scopeStaff("MANAGER",locationId);
+const scopeAnalyst = await scopeStaff("ANALYST",locationId);
+const scopeInventory = await scopeStaff("INVENTORY_OPERATOR",locationId);
+const scopeGlobal = await scopeStaff("ADMIN",null);
+const listPath="/v1/internal/fulfillments";
+for (const [name,headers] of [["operador",scopeOperator],["encargada",scopeManager],["analista",scopeAnalyst]] as const) {
+  const list=await api(listPath,{headers});
+  ok(list.response.status===200 && list.body.data?.some((f:any)=>Number(f.id)===Number(deliveryFulfillment.id)) &&
+     list.body.data.every((f:any)=>Number(f.location_id)===locationId),
+    name+" ve solo su sucursal incluso con 101 entregas ajenas más recientes");
+  const own=await api(listPath+"?locationId="+locationId+"&status=DELIVERED",{headers});
+  ok(own.response.status===200 && own.body.data?.length>0 && own.body.data.every((f:any)=>Number(f.location_id)===locationId&&f.status==="DELIVERED"),
+    name+" filtra estado y sucursal propia");
+  ok((await api(listPath+"?locationId="+otherLocation,{headers})).response.status===403,name+" no enumera sucursal ajena");
+  ok((await api(listPath+"/"+foreign.id,{headers})).response.status===403,name+" no accede detalle ajeno");
+  ok((await api(listPath+"/"+deliveryFulfillment.id,{headers})).response.status===200,name+" conserva detalle propio");
+}
+ok((await api(listPath,{headers:scopeInventory})).response.status===403,"rol sin fulfillment.read no puede listar");
+const globalList=await api(listPath,{headers:scopeGlobal});
+ok(globalList.response.status===200&&globalList.body.data?.length===100&&globalList.body.data.every((f:any)=>Number(f.location_id)===otherLocation),
+  "administrador global conserva listado reciente y límite");
+const globalOwn=await api(listPath+"?locationId="+locationId,{headers:scopeGlobal});
+ok(globalOwn.response.status===200&&globalOwn.body.data?.length>0&&globalOwn.body.data.every((f:any)=>Number(f.location_id)===locationId),
+  "administrador global puede filtrar sucursal");
+ok((await api(listPath+"?locationId=bad",{headers:scopeGlobal})).response.status===400,"ubicación inválida no abre consulta global");
+
 if (failures) {
   console.error(failures + " fallo(s)");
   process.exit(1);
