@@ -1,3 +1,4 @@
+import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
 import { handleCredit } from "./credit-routes";
 import { handleHeavyOrderQuote } from "./heavy-order-quote-routes";
@@ -187,6 +188,7 @@ await ensureProcurementSchema(db);
 await ensureReturnsSchema(db);
 await ensureReturnCashSchema(db);
 await ensureCashCountSchema(db);
+await ensurePaidCancellationSchema(db);
 await ensureInventoryAdjustmentsSchema(db);
 await ensureHealthDeskSchema(db);
 await ensureSellerFoundationSchema(db);

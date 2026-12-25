@@ -100,6 +100,11 @@ jobs:
           PGDATABASE: mr_cancel_resolution_demo
           MR_QA_BROWSER: webkit
         run: bun --no-env-file run scripts/qa/cancellation-resolution-local.ts
+      - name: Authorized paid WEB pickup cancellation and exact manual cash reconciliation (DEMO)
+        env:
+          PGDATABASE: mr_paid_resolution_demo
+          ENABLE_PAID_PICKUP_CANCELLATION: 'true'
+        run: bun --no-env-file run scripts/qa/paid-pickup-resolution-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo
