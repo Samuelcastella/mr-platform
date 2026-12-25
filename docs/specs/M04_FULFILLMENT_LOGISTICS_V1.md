@@ -131,6 +131,14 @@ If no active rate / ETA exists, the server returns a quote-required response rat
 
 Verification: new regression tests in `services/catalog-api/test/fulfillment.integration.ts`; reproduced coercion and rejected-attempt persistence on main `71b2d9b2`. Candidate passed 95 isolated functional checks with PostgreSQL 18.7 and Bun 1.5.0; CI required before publication. No production data was changed.
 
+### Location-scoped fulfillment queue (P1 / 2026-12-24)
+
+- `GET /v1/internal/fulfillments` recognizes a staff LOCATION grant for `fulfillment.read`; it lists only the caller's authorized locations. Global administrators and authorized internal service calls retain the global queue.
+- Optional `locationId` must be a positive safe integer; explicit foreign-location requests are forbidden. The status filter continues to apply. The allowed-location predicate executes in SQL before ordering and the 100-record limit, so unrelated deliveries cannot crowd out a user's own queue.
+- No role permission is broadened. Detail and mutation routes retain their existing location-specific checks and CSRF requirements. A role without fulfillment.read still receives 403; a missing session receives 401.
+- Reproduced baseline: a location-scoped manager could GET an individual delivery (200), but list and Control Center returned 403/"Acceso insuficiente". The candidate gives the manager a queue without a global role; 101 newer deliveries at a different location cannot hide or leak the authorized records.
+- Verified 119/119 logistics checks (including scope regression) and 197/197 server/Control Center phone workflow checks using isolated PostgreSQL 18.7 and Bun 1.5.0. Actual-device browser and live staff/location assignments are separate acceptance gates. No production actions or new grants.
+
 ## 5. Public delivery quote API
 
 `GET /v1/fulfillment/options?department=Cortés`
