@@ -215,6 +215,44 @@ const run = code => vm.runInContext(code, context);
   assert.match(run('reviewView()'), /L · Negro/);
   assert.match(run('reviewView()'), /Total a confirmar/);
 
+  // Acknowledgement and destination edit are a pre-order safety gate.
+  assert.match(run('reviewView()'), /No se enviará a domicilio/);
+  assert.match(run('reviewView()'), /id="deliveryReviewConfirm"/);
+  assert.match(run('reviewView()'), /Editar datos y entrega/);
+  assert.match(run('reviewView()'), /id="confirmOrderButton"[^>]*disabled/);
+  assert.match(run('checkoutView()'), /id="name"[^>]*value="Test"/);
+  assert.match(run('checkoutView()'), /<option value="Retiro en tienda" selected>/);
+  run(`sessionStorage.mrCheckout=JSON.stringify({name:'Cliente DEMO',phone:'0000',delivery:'Entrega a domicilio',payment:'CASH',department:'Cortés',municipality:'Municipio DEMO',address:'Dirección DEMO & <prueba>',reference:'Referencia DEMO',fulfillmentType:'LOCAL_DELIVERY',deliveryQuote:{type:'LOCAL_DELIVERY',department:'Cortés',provider:'DEMO',shippingMinor:6000,currency:'HNL',etaMinDays:1,etaMaxDays:2,quoteRequired:false},reviewed:{}})`);
+  const homeSummary=run('reviewView()');
+  assert.match(homeSummary, /Entrega a domicilio/);
+  assert.match(homeSummary, /Departamento:.*Cortés/);
+  assert.match(homeSummary, /Municipio \/ ciudad:.*Municipio DEMO/);
+  assert.match(homeSummary, /Dirección:.*Dirección DEMO &amp; &lt;prueba&gt;/);
+  assert.match(homeSummary, /Referencia:.*Referencia DEMO/);
+  assert.doesNotMatch(homeSummary, /id="deliveryReviewConfirm"[^>]*checked/);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),municipality:' '})"),false);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),address:'x'.repeat(501)})"),false);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),department:'Yoro'})"),false);
+  assert.equal(run("validCheckoutDestination({...checkoutDraft(),fulfillmentType:'STORE_PICKUP'})"),false);
+
+  const editForm=run('checkoutView()');
+  assert.match(editForm, /id="address"[^>]*value="Dirección DEMO &amp; &lt;prueba&gt;"/);
+  assert.match(editForm, /<option value="Cortés" selected>/);
+  assert.equal(run('sessionStorage.mrDeliveryQuote'),undefined,'al editar se vuelve a consultar cotización');
+  let blockedPosts=0;
+  context.fetch=async()=>{blockedPosts++;throw Error('No debería registrar pedido sin revisar destino')};
+  await run('confirmOrder()');
+  assert.equal(blockedPosts,0,'sin confirmación explícita no se crea orden');
+  assert.equal(run('hasPendingCheckout()'),false);
+  run("sessionStorage.mrCheckout=JSON.stringify({name:'Test',phone:'9999',delivery:'Retiro en tienda',payment:'CASH',fulfillmentType:'STORE_PICKUP',deliveryQuote:pickupQuote(),reviewed:reviewedDelivery(pickupQuote(),98000,98000)})");
+  const oldSelector = document.querySelector;
+  const ackNode={checked:true},confirmNode={disabled:true};
+  document.querySelector = selector=>selector==='#deliveryReviewConfirm'?ackNode:selector==='#confirmOrderButton'?confirmNode:oldSelector(selector);
+  run('updateConfirmOrderButton()');assert.equal(confirmNode.disabled,false);
+  ackNode.checked=false;run('updateConfirmOrderButton()');assert.equal(confirmNode.disabled,true);
+  ackNode.checked=true;
+
+
 
   // The real checkout code must post the customer's exact chosen variant IDs.
   const savedCart = run('localStorage.mrCart'), postedOrders = [];
