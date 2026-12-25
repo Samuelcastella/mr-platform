@@ -1,3 +1,4 @@
+import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,sweepPickupHolds} from "./pickup-holds";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
 import { handleCredit } from "./credit-routes";
@@ -192,6 +193,7 @@ await ensureReturnsSchema(db);
 await ensureReturnCashSchema(db);
 await ensureCashCountSchema(db);
 await ensurePaidCancellationSchema(db);
+await ensurePickupHoldSchema(db);
 await ensureInventoryAdjustmentsSchema(db);
 await ensureHealthDeskSchema(db);
 await ensureSellerFoundationSchema(db);
@@ -401,6 +403,7 @@ const server=Bun.serve({
     const phonePickupResponse = await handlePhonePickup(req, url, db, clean);
     if (phonePickupResponse) return phonePickupResponse;
 
+    const pickupHoldResponse=await handlePickupHoldQueue(req,url,db);if(pickupHoldResponse)return pickupHoldResponse;
     const orderResponse = await handleOrders(req, url, db, clean);
     if (orderResponse) return orderResponse;
 
@@ -549,6 +552,11 @@ try{
   await initializeSchema();
   startupState="ready";
   console.info("catalog_startup_ready");
+  if(pickupHoldPolicyActive()){
+    let sweeping=false;
+    const timer=setInterval(async()=>{if(sweeping)return;sweeping=true;try{await sweepPickupHolds(db)}catch{console.warn("pickup_hold_sweep_failed")}finally{sweeping=false}},60000);
+    timer.unref();
+  }
 }catch(error){
   startupState="failed";
   console.error("catalog_startup_failed",JSON.stringify({code:safeDbCode(error)}));

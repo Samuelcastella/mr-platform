@@ -1,3 +1,4 @@
+import {expirePickupHoldInTx} from "./pickup-holds";
 import { expireOrderIfDueInTx } from "./orders";
 import {hasActiveCancellationReview} from "./cancellation-review";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
@@ -476,6 +477,8 @@ export async function handleCheckout(req: Request, url: URL, db: DB, clean: (v: 
       const [order]=await tx`SELECT o.id,o.status FROM orders o JOIN payments p ON p.order_id=o.id
         WHERE p.id=${id} FOR UPDATE OF o`;
       if(!order)return {error:"not_found",status:404};
+      const hold=await expirePickupHoldInTx(tx,Number(order.id));
+      if(hold!=="not_due")return {error:hold==="expired"?"pickup_hold_expired":"pickup_hold_requires_review",status:409};
       if(target==="PAID"&&["CANCELLED","PENDING_CONFIRMATION"].includes(order.status)){
         await writeAuditEvent(tx,{...auditActor(auth.actor),action:"payment.confirmation_requires_review",resourceType:"Payment",
           resourceId:id,locationId:Number(locationRows[0].location_id),outcome:"FAILURE",reason:"payment_order_requires_review"});

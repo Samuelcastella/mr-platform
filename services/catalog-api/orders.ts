@@ -1,3 +1,4 @@
+import {expirePickupHold, pickupHoldView,sweepPickupHolds} from "./pickup-holds";
 import { hasActiveCancellationReview } from "./cancellation-review";
 import { parseReservationLocation, resolveReservationLocation } from "./reservation-location";
 import { auditActor, authorizeInternal, writeAuditEvent, readStaffSession, requireStaffPermission, permissionAllowed, type StaffActor } from "./auth";
@@ -153,7 +154,7 @@ async function loadOrder(db: DB, id: number) {
     WHERE order_id = ${id}
     ORDER BY id`;
 
-  return mapOrder(rows[0], items, reservations);
+  return {...mapOrder(rows[0], items, reservations),pickupHold:await pickupHoldView(db,id)};
 }
 
 export async function releaseReservations(tx: DB, orderId: number, status: "RELEASED" | "EXPIRED") {
@@ -509,6 +510,7 @@ async function createOrder(req: Request, db: DB, clean: (v: unknown, max: number
   }
 
   await expirePendingReservations(db).catch(() => 0);
+  await sweepPickupHolds(db).catch(()=>({expired:0,blocked:1}));
 
   try {
     const created = await db.begin(async (tx: DB) => {
@@ -839,6 +841,7 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
     if (!token) return json({ error: "token_required" }, 401);
     const rows = await db`SELECT public_token FROM orders WHERE id = ${id} LIMIT 1`;
     if (!rows.length || rows[0].public_token !== token) return json({ error: "not_found" }, 404);
+    await expirePickupHold(db,id).catch(()=>null);
     return json({ order: await loadOrder(db, id) });
   }
 
@@ -955,7 +958,8 @@ export async function handleOrders(req: Request, url: URL, db: DB, clean: (v: un
       outcome: "SUCCESS",
       metadata: { expiredCount: expired }
     });
-    return json({ expired });
+    const pickup=await sweepPickupHolds(db);
+    return json({ expired,pickup });
   }
 
   if (url.pathname.startsWith("/v1/orders") || url.pathname.startsWith("/v1/internal/orders") || url.pathname.startsWith("/v1/internal/reservations")) {

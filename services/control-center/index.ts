@@ -1730,6 +1730,18 @@ async function cancellationReviewPage(url:URL,session:Session){
  return html(shell(heading+opsNotice(url)+(url.searchParams.get('n')==='cash-unknown'?'<p role="alert">No se confirmó el registro de devolución. No devuelvas efectivo nuevamente. Verifica esta autorización y la constancia; si no coinciden, solicita conciliación manual.</p>':'')+'<form method="get" action="/cancellation-reviews" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar solicitudes</button></form><section class="queue">'+(cards||'<p>'+(q?"No hay solicitudes registradas.":"Selecciona una ubicación.")+'</p>')+'</section>',session));
 }
 
+async function pickupHoldsPage(url:URL,session:Session){
+ const location=url.searchParams.get("locationId"),query=location!==null?"?locationId="+encodeURIComponent(location):"";
+ const r=await api("/v1/internal/pickup-holds"+query,{cookieHeader:session.cookieHeader});
+ const heading='<div class="eyebrow">Caja</div><h1>Plazos de retiro web</h1><p>Plazos sellados al estar listo para retiro, no citas ni prueba de cobro. No modifica pedidos.</p>';
+ if(!r.response?.ok)return html(shell(heading+'<p>No disponible para esta sesión o ubicación.</p><a href="/payments/web-pickup">Volver a caja</a>',session),r.response?.status||503);
+ const locs=Array.isArray(r.body.locations)?r.body.locations:[],rows=Array.isArray(r.body.data)?r.body.data:[];
+ const options=locs.map((l:any)=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(location)?"selected":"")+'>'+esc(l.name)+'</option>').join("");
+ const labels:Record<string,string>={HOLD:"Vigente, sin pago registrado",DUE:"Vencido por conciliar",REVIEW:"En revisión",PAUSED:"Política pausada",EXPIRED:"Cancelado por vencimiento sin cobro registrado",PAID:"Pago registrado",INACTIVE:"Pedido ya no está listo para retiro"};
+ const cards=rows.map((d:any)=>{const h=d.pickupHold;return '<article class="item"><h2>'+esc(d.orderNumber)+'</h2><p>'+esc(labels[h?.state]||"Por verificar")+'</p><p>Fecha límite sellada: '+esc(h?.deadlineAt?new Date(h.deadlineAt).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}):"No disponible")+' (Honduras)</p><p>Estado pedido: '+esc(d.orderStatus)+' · Pago: '+esc(d.paymentStatus)+'</p><a href="/payments/web-pickup/'+Number(d.orderId)+'">Consultar pedido en caja</a></article>'}).join("");
+ return html(shell(heading+'<p><a href="/payments/web-pickup'+query+'">Volver a cobros</a></p><form method="get" action="/payments/web-pickup/holds" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar</button></form>'+(location?'<p>Política para nuevos plazos: '+esc(r.body.configuredMinutes===null?"No habilitada":r.body.configuredMinutes+" minutos")+'. Registros disponibles: '+esc(r.body.total||0)+'; máximo 100 en esta vista.</p>':"")+'<section class="queue">'+(cards||'<p>No hay plazos sellados para mostrar.</p>')+'</section>',session));
+}
+
 async function webCashPage(url:URL,session:Session,id?:number){
  const heading='<div class="eyebrow">Caja</div><h1>Cobros de retiro web</h1><p>Registra únicamente efectivo que ya recibiste. La constancia no cobra dinero, no emite factura ni entrega la prenda.</p>';
  const apiPath="/v1/internal/web-pickup-cash"+(id===undefined?(url.searchParams.has("locationId")?"?locationId="+encodeURIComponent(url.searchParams.get("locationId")!):""):"/"+id);
@@ -1739,13 +1751,15 @@ async function webCashPage(url:URL,session:Session,id?:number){
   const base='<article id="web-cash-'+Number(d.id)+'" class="item"><h2>'+esc(d.orderNumber)+'</h2><p>Retiro: '+esc(d.pickupStatus==="READY"?"Listo para retirar":d.pickupStatus==="DELIVERED"?"Retiro registrado":d.pickupStatus)+' · Importe del pedido: <strong>'+esc(hnlMinor(d.expectedAmountMinor,d.currency))+'</strong></p>';
   const receipt=d.receipt?'<p><strong>Efectivo registrado: '+esc(hnlMinor(d.receipt.amountMinor,d.receipt.currency))+'</strong></p><p>Constancia: '+esc(d.receipt.reference)+'</p><p>El retiro se registra por separado.</p>':"";
   const form=d.canRecord?'<form method="post" action="/payments/web-pickup/'+Number(d.id)+'" class="toolbar phone-form"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Importe recibido (L)<input name="amount" inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" required placeholder="'+esc((Number(d.expectedAmountMinor)/100).toFixed(2))+'"></label><label>Referencia de constancia de efectivo<input name="reference" required maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,79}" placeholder="Código único de recibo web"></label><label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que recibí físicamente este importe exacto en efectivo.</label><button>Registrar efectivo recibido</button></form>':"";
+  const h=d.pickupHold,date=h?.deadlineAt?new Date(h.deadlineAt).toLocaleString("es-HN",{timeZone:"America/Tegucigalpa",dateStyle:"medium",timeStyle:"short"}):"";
+  const holdNotice=!h?"":h.state==="HOLD"?'<p>Reserva de retiro sin pago: hasta '+esc(date)+' (hora de Honduras). Antes de recibir efectivo, actualiza la consulta y verifica que sigue vigente.</p>':h.state==="DUE"?'<p role="alert">Plazo de retiro vencido; no recibas efectivo ni entregues la prenda. Consulta el estado y concilia cualquier evidencia pendiente antes de ofrecer una nueva compra.</p>':h.state==="EXPIRED"?'<p>Reserva de retiro vencida y cancelada sin pago registrado. No recibas dinero por este pedido; una nueva compra requiere disponibilidad.</p>':h.state==="PAUSED"?'<p>La política de vencimiento está pausada. Confirma el estado antes de recibir efectivo; no infieras cancelación.</p>':h.state==="REVIEW"?'<p>Retiro en revisión; no recibas efectivo ni entregues la prenda.</p>':"";
   const notice=d.cancellationReviewActive?'<p>Revisión de cancelación activa. No registres efectivo ni entregues la prenda.</p>':d.needsReview?'<p>Requiere revisión de caja o inventario. No vuelvas a registrar el cobro.</p>':!receipt&&!form?'<p>Pago pendiente; esta sesión no puede registrarlo.</p>':"";
-  return base+receipt+notice+form+'<p><a href="/payments/web-pickup/'+Number(d.id)+'">Consultar constancia del pedido</a></p></article>';
+  return base+receipt+holdNotice+notice+form+'<p><a href="/payments/web-pickup/'+Number(d.id)+'">Consultar constancia del pedido</a></p></article>';
  };
  if(id!==undefined)return html(shell(heading+'<p><a href="/payments/web-pickup?locationId='+Number(r.body.locationId)+'">Volver a cobros de la ubicación</a></p>'+card(r.body),session));
  const locs=Array.isArray(r.body.locations)?r.body.locations:[],rows=Array.isArray(r.body.data)?r.body.data:[];
  const options=locs.map((l:any)=>'<option value="'+Number(l.id)+'" '+(Number(l.id)===Number(r.body.locationId)?"selected":"")+'>'+esc(l.name)+'</option>').join("");
- return html(shell(heading+'<form method="get" action="/payments/web-pickup" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar cobros</button></form><section class="queue">'+(rows.length?rows.map(card).join(""):'<p>'+ (r.body.locationId?"Sin retiros web en efectivo en esta ubicación.":"Selecciona la ubicación de caja.")+'</p>')+'</section>',session));
+ return html(shell(heading+'<p><a href="/payments/web-pickup/holds'+(r.body.locationId?'?locationId='+Number(r.body.locationId):'')+'">Consultar plazos de retiro</a></p><form method="get" action="/payments/web-pickup" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar cobros</button></form><section class="queue">'+(rows.length?rows.map(card).join(""):'<p>'+ (r.body.locationId?"Sin retiros web en efectivo en esta ubicación.":"Selecciona la ubicación de caja.")+'</p>')+'</section>',session));
 }
 
 async function fulfillmentPage(url:URL,session:Session){
@@ -3132,6 +3146,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       const r=await api("/v1/internal/cancellation-reviews/"+id+"/acknowledge",{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,body:{confirmed:true}});
       return redirect("/cancellation-reviews?locationId="+locationId+"&n="+(r.response?.ok?"action":"error"));
     }
+    if(url.pathname==="/payments/web-pickup/holds"&&req.method==="GET")return pickupHoldsPage(url,session);
     if(url.pathname==="/payments/web-pickup"&&req.method==="GET")return webCashPage(url,session);
     const webCashMatch=url.pathname.match(/^\/payments\/web-pickup\/(\d+)$/);
     if(webCashMatch&&req.method==="GET")return webCashPage(url,session,Number(webCashMatch[1]));

@@ -73,7 +73,7 @@ const customerView=async(db:DB,o:any,r:any)=>{const authorized=r?await paidAutho
 // The narrower unpaid path is deliberately not a refund or financial policy.
 // Payment and delivery evidence must be completely absent. Reservation lines
 // must agree in both directions; a missing/extra line causes manual review.
-async function unpaidSnapshot(db:DB,orderId:number){
+export async function unpaidSnapshot(db:DB,orderId:number){
  const [r]=await db`SELECT o.status AS order_status,o.location_id,o.grand_total_minor,o.currency,
     f.id AS fulfillment_id,f.status AS fulfillment_status,c.id AS checkout_id,p.id AS payment_id,
     (o.channel='WEB' AND o.currency='HNL' AND o.shipping_total_minor=0
