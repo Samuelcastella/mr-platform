@@ -91,6 +91,8 @@ CREATE TABLE IF NOT EXISTS products (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )`;
 
+// Explicit public copy: do not publish historical internal descriptions.
+await db`ALTER TABLE products ADD COLUMN IF NOT EXISTS public_description TEXT CHECK(char_length(public_description)<=1200)`;
 await db`
 CREATE TABLE IF NOT EXISTS product_variants (
   id BIGSERIAL PRIMARY KEY,
@@ -326,6 +328,7 @@ const server=Bun.serve({
       const rows = await db`
         SELECT
           p.id, p.name, p.slug, p.category, p.brand, p.status,
+          p.public_description AS "publicDescription",
           p.commercial_model AS "commercialModel",
           p.default_condition AS "defaultCondition",
           p.created_at,

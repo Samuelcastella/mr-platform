@@ -19,7 +19,7 @@ const origin="http://127.0.0.1:37892";
   });
   await p.goto(origin+"/#/catalog");
   await p.getByRole("link",{name:"Ver Prenda DEMO recuperación",exact:true}).click();
-  await p.locator("#variant").selectOption(process.env.MR_QA_VARIANT);
+  await p.locator('[data-variant-id="'+process.env.MR_QA_VARIANT+'"]').click();
   await p.getByRole("button",{name:"Agregar al carrito"}).click();await p.locator('a[href="#/cart"]').first().click();await p.getByRole("button",{name:"Continuar compra"}).click();
   await p.locator("#name").fill(name);await p.locator("#phone").fill("00000000");await p.locator("#delivery").selectOption("Retiro en tienda");await p.locator("#payment").selectOption("CASH");
   await p.getByRole("button",{name:"Revisar pedido"}).click();await p.getByRole("button",{name:"Crear orden, entrega y checkout"}).click();

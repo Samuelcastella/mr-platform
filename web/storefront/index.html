@@ -172,13 +172,34 @@ header a:focus-visible,header button:focus-visible{outline:3px solid var(--gold2
 .product-facts{margin:4px 0 8px;font-size:.875rem;line-height:1.25rem;color:#514a42}
 .product-detail-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin-top:16px;align-items:start}
 .product-detail-info h2{margin:8px 0;text-wrap:balance}
-.product-gallery .product-hero-photo{aspect-ratio:4/5;max-height:560px;border-radius:12px;display:block;background:#f5f0e7}
+.card .photo{aspect-ratio:3/4;background:#f5f0e7}.card .photo img:not(.product-placeholder){object-fit:contain}.product-gallery .product-hero-photo{aspect-ratio:3/4;max-height:560px;border-radius:12px;display:block;background:#f5f0e7}
 .product-gallery .product-hero-photo img{object-fit:contain}
 .product-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .product-thumb{width:56px;height:56px;padding:2px;border:1px solid #776b5c;border-radius:8px;background:#fff}
 .product-thumb[aria-pressed="true"]{border:2px solid #111}
 .product-thumb img{width:100%;height:100%;display:block;object-fit:cover;border-radius:4px}
-@media(max-width:700px){.product-detail-grid{grid-template-columns:minmax(0,1fr);gap:16px}.product-gallery .product-hero-photo{max-height:420px;aspect-ratio:4/3}.catalog-refine .catalog-field{flex:1 1 112px}}
+.photo-zoom-btn{margin-top:8px}
+.product-zoom{width:min(94vw,720px);max-width:none;max-height:90vh;border:1px solid #776b5c;border-radius:12px;padding:12px;background:#fff;color:#171513}
+.product-zoom::backdrop{background:rgba(0,0,0,.65)}
+.zoom-controls{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.zoom-area{overflow:auto;max-height:70vh;background:#f5f0e7;touch-action:pan-x pan-y}
+.zoom-area img{display:block;width:100%;height:auto;object-fit:contain}
+.zoom-area.zoomed img{width:180%;max-width:none}
+
+.variant-choices{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.variant-chip{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:4px;min-height:52px;min-width:96px;max-width:100%;padding:9px 12px;border:1px solid #776b5c;background:#fff;border-radius:8px;color:#171513;text-align:left;font:inherit}
+.variant-chip[aria-pressed="true"]{outline:2px solid #111;border-color:#111;background:#f5f0e7}
+.variant-chip:focus-visible,.cart-remove:focus-visible{outline:3px solid #111;outline-offset:2px}
+.variant-chip:disabled{opacity:.65;text-decoration:line-through}
+.variant-note{font-size:.75rem;color:#514a42}
+.cart-product{display:flex;gap:12px;align-items:flex-start;flex:1 1 240px;min-width:0}
+.cart-product-info{flex:1;min-width:0;overflow-wrap:anywhere}.cart-product-info select.qty{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+.cart-thumb{width:76px;height:96px;object-fit:contain;background:#f5f0e7;border:1px solid #d8cdbc;border-radius:8px;display:block}
+.cart-description{font-size:.875rem;white-space:pre-line;overflow-wrap:anywhere;margin:4px 0;color:#514a42}
+.cart-controls .cart-remove{min-width:64px;border-radius:8px;font-size:.875rem;padding:6px 8px}
+@media(max-width:700px){.cart-line{flex-wrap:wrap;align-items:flex-start}.cart-product{flex-basis:100%}.cart-thumb{width:68px;height:86px}.cart-controls{flex-wrap:wrap}}
+
+@media(max-width:700px){.product-detail-grid{grid-template-columns:minmax(0,1fr);gap:16px}.product-gallery .product-hero-photo{max-height:460px;aspect-ratio:3/4}.catalog-refine .catalog-field{flex:1 1 112px}}
 /* Customer tracking, independent physical and payment states. */
 .tracking-head{gap:16px}.tracking-head #refreshOrdersButton{color:#181818;background:#fff;border:1px solid #181818;padding:8px 12px;flex-shrink:0}.tracking-head #refreshOrdersButton:disabled{opacity:.65;cursor:wait}.return-form{margin-bottom:24px}.return-form textarea{width:100%;padding:12px;border:1px solid #999;border-radius:8px;font:inherit}.return-form .primary{margin-top:16px}.order-card{margin-bottom:16px}.order-card h3{margin:4px 0;text-wrap:balance;overflow-wrap:anywhere}
 .pickup-steps{list-style:none;padding:0;display:grid;gap:8px;margin:16px 0}
@@ -234,7 +255,9 @@ function catalogPrice(item){
 function displayedCatalogPrice(product){
  return product?.price==null?'Precio por confirmar':money(product.price,product.currency);
 }
-const cart=function cart(){try{const list=JSON.parse(localStorage.mrCart||'[]');return Array.isArray(list)?list.filter(x=>x&&products.some(p=>p.id===x.id)&&Number.isSafeInteger(Number(x.q))&&Number(x.q)>0).map(x=>({id:x.id,q:Number(x.q),variantId:Number.isSafeInteger(Number(x.variantId))&&Number(x.variantId)>0?Number(x.variantId):null})):[]}catch{return[]}},save=c=>{localStorage.mrCart=JSON.stringify(c);count()},go=x=>location.hash='#/'+x;
+const quickCartKey='mrQuickPurchaseCartV1';
+const isQuickPurchase=()=>sessionStorage.getItem(quickCartKey)!==null;
+const cart=function cart(){try{const list=JSON.parse((isQuickPurchase()?sessionStorage.getItem(quickCartKey):localStorage.mrCart)||'[]');return Array.isArray(list)?list.filter(x=>x&&products.some(p=>p.id===x.id)&&Number.isSafeInteger(Number(x.q))&&Number(x.q)>0).map(x=>({id:x.id,q:Number(x.q),variantId:Number.isSafeInteger(Number(x.variantId))&&Number(x.variantId)>0?Number(x.variantId):null})):[]}catch{return[]}},save=c=>{if(isQuickPurchase())sessionStorage.setItem(quickCartKey,JSON.stringify(c));else localStorage.mrCart=JSON.stringify(c);count()},go=x=>location.hash='#/'+x;
 function lineKey(item){return item.id+':'+(item.variantId==null?'legacy':item.variantId)}
 function variantFor(product,item){return product&&Number.isSafeInteger(item.variantId)&&item.variantId>0?product.variants.find(v=>v.id===item.variantId)||null:null}
 function variantLabel(v){return [v.size,v.color].filter(Boolean).join(' · ')||v.sku||'Variante '+v.id}
@@ -310,6 +333,7 @@ function catalog(){
 function filterProducts(btn,cat){catalogCategory=cat;render();document.querySelectorAll('.filter').forEach(x=>{if(x.dataset.category===cat)x.focus()});announce('Filtro '+cat+' aplicado')}
 function addQty(id){
  if(blockPendingCartEdit())return;
+ if(isQuickPurchase()){announce('Termina o cancela la compra rápida antes de agregar otros productos.');go('cart');return}
  const p=products.find(x=>x.id===id),chosen=Number(document.querySelector('#variant')?.value);
  const v=p?.variants.find(x=>x.id===chosen);
  const amount=Number(document.querySelector('#qty')?.value);
@@ -318,50 +342,107 @@ function addQty(id){
  if(amount+(prior?.q||0)>v.available){announce('No hay suficientes unidades de esta variante');return}
  if(prior)prior.q+=amount;else c.push({id,variantId:v.id,q:amount});
  save(c);
+ refreshVariantActions();
  trackEvent('add_to_cart',{productId:id,variantId:v.id});
  announce(amount===1?'Variante agregada al carrito':'Variantes agregadas al carrito');
 }
+function selectProductVariant(button){
+ const select=document.querySelector('#variant');if(!select||button.disabled)return;
+ const p=products.find(x=>x.id===select.dataset.productId),v=p?.variants.find(v=>String(v.id)===button.dataset.variantId);
+ if(!v||v.available<1)return;select.value=String(v.id);refreshVariantSelection();
+}
+function selectedProductVariant(){
+ const select=document.querySelector('#variant'),p=products.find(x=>x.id===select?.dataset.productId);
+ return {p,v:p?.variants.find(x=>x.id===Number(select?.value))};
+}
+function refreshVariantActions(){
+ const {p,v}=selectedProductVariant(),qty=document.querySelector('#qty'),availability=document.querySelector('#variantAvailability'),button=document.querySelector('#addVariantButton'),buy=document.querySelector('#buyNowButton');
+ if(!qty||!button)return;
+ const prior=cart().find(x=>x.id===p?.id&&x.variantId===v?.id),inCart=prior?.q||0,stock=v?.available||0,remaining=Math.max(0,stock-inCart),amount=Number(qty.value);
+ const valid=Number.isSafeInteger(amount)&&amount>0&&amount<=stock;
+ button.disabled=!valid||amount>remaining;
+ if(buy)buy.disabled=!valid;
+ if(availability)availability.textContent=!v?'Toca una talla y color para seleccionar.':!stock?'Esta variante está agotada.':remaining===0?'Ya tienes todas las unidades disponibles de esta variante en tu carrito. Puedes revisar el carrito o comprar solo esta prenda.':stock+' disponible'+(stock===1?'':'s')+(inCart?' · '+inCart+' en tu carrito':'')+(amount>remaining?' · Solo puedes agregar '+remaining+' más.':'');
+ const choices=document.querySelector('#variantChoices');
+ choices?.querySelectorAll('button[data-variant-id]').forEach(b=>{
+   b.setAttribute('aria-pressed',String(String(v?.id||'')===b.dataset.variantId));
+   const vv=p?.variants.find(x=>String(x.id)===b.dataset.variantId),n=cart().find(x=>x.id===p?.id&&x.variantId===vv?.id)?.q||0;
+   const note=b.querySelector('.variant-note');if(note&&vv)note.textContent=vv.available<=0?'Agotada':n>=vv.available?'En tu carrito':vv.available+' disponible'+(vv.available===1?'':'s');
+ });
+}
 function refreshVariantSelection(){
  const select=document.querySelector('#variant'),qty=document.querySelector('#qty'),price=document.querySelector('#variantPrice');
- const availability=document.querySelector('#variantAvailability'),button=document.querySelector('#addVariantButton');
- if(!select||!qty||!button)return;
- const p=products.find(x=>x.id===select.dataset.productId);
- const v=p?.variants.find(x=>x.id===Number(select.value));
- const prior=cart().find(x=>x.id===p?.id&&x.variantId===v?.id);
- const remaining=Math.max(0,(v?.available||0)-(prior?.q||0));
- qty.innerHTML=remaining?Array.from({length:Math.min(5,remaining)},(_,i)=>'<option value="'+(i+1)+'">'+(i+1)+'</option>').join(''):'<option value="">—</option>';
- qty.disabled=!remaining;
- button.disabled=!remaining;
+ if(!select||!qty)return;
+ const {p,v}=selectedProductVariant(),available=v?.available||0,previous=Number(qty.value);
+ qty.innerHTML=available?Array.from({length:Math.min(5,available)},(_,i)=>'<option value="'+(i+1)+'">'+(i+1)+'</option>').join(''):'<option value="">—</option>';
+ if(available)qty.value=String(previous>0&&previous<=Math.min(5,available)?previous:1);
+ qty.disabled=!available;
  if(price)price.textContent=v?money(v.price,v.currency||p?.currency):displayedCatalogPrice(p);
- if(availability)availability.textContent=!v?'Elige talla y color':remaining?'Disponible · '+remaining+(remaining===1?' unidad para agregar':' unidades para agregar'): 'Esta variante está agotada o ya alcanzaste el máximo en tu carrito';
+ refreshVariantActions();
+}
+function startBuyNow(id){
+ if(blockPendingCartEdit())return;
+ if(isQuickPurchase()){announce('Continúa la compra rápida o vuelve a tu carrito habitual.');go('checkout');return}
+ const {p,v}=selectedProductVariant(),amount=Number(document.querySelector('#qty')?.value);
+ if(!p||p.id!==id||!v||!Number.isSafeInteger(amount)||amount<1||amount>v.available){announce('Selecciona una variante disponible');return}
+ sessionStorage.setItem(quickCartKey,JSON.stringify([{id,variantId:v.id,q:amount}]));
+ sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');count();go('checkout');
+}
+function cancelQuickPurchase(){
+ if(blockPendingCartEdit())return;
+ sessionStorage.removeItem(quickCartKey);sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');
+ count();if(location.hash==='#/cart')render();else go('cart');
+}
+function quickPurchaseNotice(){
+ return isQuickPurchase()?'<div class="delivery" role="status"><b>Compra rápida</b><p>Solo el producto seleccionado. Tu carrito habitual se conserva.</p><button type="button" class="small" onclick="cancelQuickPurchase()">Volver a mi carrito habitual</button></div>':'';
 }
 function productView(id){
  const p=products.find(x=>x.id===id),available=p?(stockData()[id]||0):0;
  if(!p)return simple('Producto no encontrado','Este producto no está disponible.');
  const variants=p.variants||[],src=p.image?productImageURL(p.image):'';
  const options=variants.map(v=>`<option value="${v.id}" ${v.available<1?'disabled':''}>${escapeHTML(variantLabel(v))} · ${money(v.price,v.currency||p.currency)}${v.available<1?' · Agotado':''}</option>`).join('');
+ const choices=variants.map(v=>{const n=cart().find(x=>x.id===p.id&&x.variantId===v.id)?.q||0;return `<button type="button" class="variant-chip" data-variant-id="${Number(v.id)}" aria-pressed="false" ${v.available<1?'disabled':''} onclick="selectProductVariant(this)"><b>${escapeHTML(variantLabel(v))}</b><span class="variant-note">${v.available<1?'Agotada':n>=v.available?'En tu carrito':v.available+' disponible'+(v.available===1?'':'s')}</span></button>`}).join('');
+
  const photos=(p.images||[]).map(im=>({src:im?.url?productImageURL(im.url):'',alt:im?.altText||''})).filter(im=>im.src);
  const photo=photos[0],name=escapeHTML(p.name),condition=conditionLabel(p.condition);
  return `<section class="panel"><button class="small" onclick="go('catalog')">← Volver al catálogo</button>
  <div class="product-detail-grid">
  <div class="product-gallery">
   <div class="photo product-hero-photo"><img id="productHeroPhoto" src="${photo?.src||src||'/assets/monogram.svg'}" alt="${photo?.src||src?escapeHTML(photo?.alt||p.name):'Fotografía no disponible'}"></div>
+ ${photo?.src||src?`<button class="small photo-zoom-btn" type="button" onclick="openProductZoom()">Ampliar foto</button><dialog id="productZoom" class="product-zoom" aria-label="Imagen ampliada"><div class="zoom-controls"><button class="small" type="button" onclick="toggleProductZoom()" id="zoomLevel" aria-pressed="false">Acercar</button><button class="small" type="button" onclick="closeProductZoom()">Cerrar imagen</button></div><div id="productZoomArea" class="zoom-area"><img id="productZoomImage" alt=""></div></dialog>`:''}
+
   ${photos.length>1?`<div class="product-thumbs" role="group" aria-label="Fotos de la prenda">${photos.map((im,i)=>`<button class="product-thumb" type="button" aria-label="Ver foto ${i+1} de ${photos.length}" aria-pressed="${i===0}" data-photo="${im.src}" data-alt="${escapeHTML(im.alt||p.name+' · Foto '+(i+1))}" onclick="selectProductPhoto(this)"><img src="${im.src}" alt="" loading="lazy"></button>`).join('')}</div>`:''}
  </div>
  <div class="product-detail-info"><div class="meta">${escapeHTML(p.dept)}</div><h2>${name}</h2>
  ${condition?`<p class="product-facts">Condición: ${escapeHTML(condition)}</p>`:''}
+ ${p.brand?`<p class="product-facts">Marca: ${escapeHTML(p.brand)}</p>`:''}
+ ${p.publicDescription?`<div class="delivery"><b>Descripción</b><p>${escapeHTML(p.publicDescription)}</p></div>`:''}
  <p class="price"><b id="variantPrice">${displayedCatalogPrice(p)}</b></p>
  <p class="stock ${available<=3?'low':''}">${available===0?'Agotado':available<=3?'Pocas unidades · '+available:'Disponible · '+available+' unidades'}</p>
- <div class="delivery"><label for="variant"><b>Elige talla y color</b></label>
- <select id="variant" class="qty" data-product-id="${escapeHTML(p.id)}" onchange="refreshVariantSelection()" ${!variants.length?'disabled':''}>
- <option value="">Seleccionar variante</option>${options}</select>
- <p id="variantAvailability" role="status">${variants.length?'Elige la variante exacta para tu pedido':'No hay variantes publicadas para comprar este producto.'}</p></div>
+ <div class="delivery"><b id="variantChoiceLabel">Elige talla y color</b>
+ <div class="variant-choices" id="variantChoices" role="group" aria-labelledby="variantChoiceLabel">${choices}</div>
+ <select id="variant" hidden aria-hidden="true" tabindex="-1" data-product-id="${escapeHTML(p.id)}"><option value="">Seleccionar variante</option>${options}</select>
+ <p id="variantAvailability" role="status">${variants.length?'Toca una talla y color para seleccionar.':'No hay variantes publicadas para comprar este producto.'}</p></div>
  <div class="product-actions"><label for="qty"><b>Cantidad</b></label>
- <select id="qty" class="qty" aria-label="Cantidad" disabled><option value="">—</option></select>
- <button id="addVariantButton" class="primary" style="background:#111;color:#fff" disabled onclick="addQty('${escapeHTML(p.id)}')">Agregar al carrito</button></div>
+ <select id="qty" class="qty" aria-label="Cantidad" onchange="refreshVariantActions()" disabled><option value="">—</option></select>
+ <button id="addVariantButton" class="small" disabled onclick="addQty('${escapeHTML(p.id)}')">Agregar al carrito</button>
+ <button id="buyNowButton" class="primary" style="background:#111;color:#fff" disabled onclick="startBuyNow('${escapeHTML(p.id)}')">Comprar ahora</button></div>
  <div class="delivery"><label for="previewDepartment"><b>Calcula tu envío</b></label><select id="previewDepartment" class="qty" onchange="loadProductDeliveryPreview()"><option value="">Seleccionar departamento</option>${HN_DEPARTMENTS.map(x=>`<option>${x}</option>`).join('')}</select><span id="previewQuote" role="status">Cotización orientativa. Retiro en tienda sin costo de envío.</span></div>
  <div class="product-help"><button class="small" onclick="openIntentFromProduct('product_request')">Consultar o solicitar</button><button class="small" onclick="openRestock('${escapeHTML(p.id)}')">Avisarme cuando esté disponible</button><button class="small" onclick="openIntentFromProduct('support')">Necesito ayuda</button></div></div></div></section>`;
 }
+function openProductZoom(){
+ const hero=document.getElementById('productHeroPhoto'),dialog=document.getElementById('productZoom'),image=document.getElementById('productZoomImage');
+ if(!hero||!dialog||!image)return;image.src=hero.src;image.alt=hero.alt;
+ const area=document.getElementById('productZoomArea'),button=document.getElementById('zoomLevel');
+ area.classList.remove('zoomed');area.scrollLeft=0;area.scrollTop=0;button.textContent='Acercar';button.setAttribute('aria-pressed','false');
+ if(!dialog.open)dialog.showModal();
+}
+function toggleProductZoom(){
+ const area=document.getElementById('productZoomArea'),button=document.getElementById('zoomLevel');if(!area||!button)return;
+ const zoomed=area.classList.toggle('zoomed');button.setAttribute('aria-pressed',String(zoomed));button.textContent=zoomed?'Tamaño normal':'Acercar';
+ if(!zoomed){area.scrollTop=0;area.scrollLeft=0}
+}
+function closeProductZoom(){const d=document.getElementById('productZoom');if(d?.open)d.close();}
 function selectProductPhoto(button){
  const image=document.getElementById('productHeroPhoto');
  if(!image)return;
@@ -412,7 +493,7 @@ function removeItem(key){if(blockPendingCartEdit())return;save(cart().filter(x=>
 function cartView(){
  if(hasPendingCheckout())return pendingCheckoutView();
  const c=cart();
- if(!c.length)return '<div class="panel empty"><h2>Tu carrito está vacío</h2><button class="primary" style="background:#111;color:white" onclick="go(\'catalog\')">Ver catálogo</button></div>';
+ if(!c.length)return quickPurchaseNotice()+'<div class="panel empty"><h2>Tu carrito está vacío</h2><button class="primary" style="background:#111;color:white" onclick="go(\'catalog\')">Ver catálogo</button></div>';
  let total=0;
  const lines=c.map(x=>{
   const p=products.find(y=>y.id===x.id),v=variantFor(p,x),unit=linePrice(x),key=lineKey(x);
@@ -420,19 +501,23 @@ function cartView(){
   const options=(p.variants||[]).map(opt=>`<option value="${opt.id}" ${opt.id===x.variantId?'selected':''} ${opt.available<x.q?'disabled':''}>${escapeHTML(variantLabel(opt))} · ${money(opt.price,opt.currency||p.currency)}${opt.available<x.q?' (sin unidades suficientes)':''}</option>`).join('');
   const label=v?escapeHTML(variantLabel(v)):'Selecciona talla y color';
   const invalid=!v||x.q>v.available;
-  return `<div class="row cart-line"><div><b>${escapeHTML(p.name)}</b>
+  const photo=p.image?productImageURL(p.image):'';
+  return `<div class="row cart-line"><div class="cart-product"><a href="#/product/${encodeURIComponent(p.id)}" aria-label="Ver ${escapeHTML(p.name)}"><img class="cart-thumb" src="${photo||'/assets/monogram.svg'}" alt="${photo?escapeHTML(p.name):'Fotografía no disponible'}" loading="lazy"></a><div class="cart-product-info"><b>${escapeHTML(p.name)}</b>
+   ${p.brand?`<div class="meta">Marca: ${escapeHTML(p.brand)}</div>`:''}
+   ${conditionLabel(p.condition)?`<div class="meta">Condición: ${escapeHTML(conditionLabel(p.condition))}</div>`:''}
+   ${p.publicDescription?`<p class="cart-description">${escapeHTML(p.publicDescription)}</p>`:''}
    <div class="meta">${label}</div>
    <label for="variant-${escapeHTML(key)}" class="meta">Talla y color</label>
    <select id="variant-${escapeHTML(key)}" class="qty" aria-label="Variante de ${escapeHTML(p.name)}" onchange="chooseCartVariant('${escapeHTML(key)}',this.value)">
    <option value="" ${!v?'selected':''} disabled>Seleccionar variante</option>${options}</select>
    ${invalid?'<div role="alert" class="stock low">Selecciona una variante disponible para continuar.</div>':''}
-   <div class="meta">${money(unit,v?.currency||p.currency)} c/u${v?'':' (estimado)'}</div></div>
+   <div class="meta">${money(unit,v?.currency||p.currency)} c/u${v?'':' (estimado)'}</div></div></div>
    <div class="cart-controls" aria-label="Cantidad de ${escapeHTML(p.name)}"><button onclick="changeQty('${escapeHTML(key)}',-1)" aria-label="Disminuir cantidad">−</button><b>${x.q}</b>
-   <button onclick="changeQty('${escapeHTML(key)}',1)" aria-label="Aumentar cantidad" ${invalid?'disabled':''}>+</button>
-   <button onclick="removeItem('${escapeHTML(key)}')" aria-label="Eliminar ${escapeHTML(p.name)}">×</button></div><b>${money(unit*x.q,v?.currency||p.currency)}</b></div>`;
+   <button onclick="changeQty('${escapeHTML(key)}',1)" aria-label="Aumentar cantidad" ${invalid||x.q>=v.available?'disabled':''}>+</button>
+   <button onclick="removeItem('${escapeHTML(key)}')" class="cart-remove" aria-label="Quitar ${escapeHTML(p.name)}">Quitar</button></div><b>${money(unit*x.q,v?.currency||p.currency)}</b></div>`;
  }).join('');
  const ready=cartReady();
- return `<div class="panel"><h2>Carrito</h2>${lines}
+ return `<div class="panel"><h2>Carrito</h2>${quickPurchaseNotice()}${lines}
  <div class="checkout"><div><div class="meta">Subtotal estimado</div><h2>${money(total)}</h2></div>
  <button class="primary" style="background:#111;color:#fff" onclick="go('checkout')" ${ready?'':'disabled aria-disabled="true"'}>Continuar compra</button></div>
  ${ready?'':'<p role="alert">Revisa las variantes y cantidades pendientes antes de continuar.</p>'}</div>`;
@@ -499,7 +584,7 @@ function deliveryFields(){
  let a=box.querySelector('#address'),m=box.querySelector('#municipality');if(a)a.required=home;if(m)m.required=home;updateReviewButton()
 }
 function paymentFields(){let v=document.querySelector('#payment')?.value,box=document.querySelector('#transferFields');if(box)box.hidden=v!=='BANK_TRANSFER'}
-function checkoutView(){if(hasPendingCheckout())return pendingCheckoutView();++deliveryQuoteVersion;sessionStorage.removeItem('mrDeliveryQuote');trackEvent('checkout_start',{});let c=cart();if(c.length&&!cartReady())return '<div class="panel empty"><h2>Revisa las variantes del carrito</h2><p>Selecciona talla y color con unidades disponibles antes de continuar.</p><button class="primary" onclick="go(\'cart\')">Volver al carrito</button></div>';if(!c.length)return '<div class="panel empty"><h2>No hay productos para comprar</h2><button class="small" onclick="go(\'catalog\')">Ver catálogo</button></div>';let estimate=c.reduce((s,x)=>s+linePrice(x)*x.q,0),departments=HN_DEPARTMENTS.map(x=>'<option value="'+x+'">'+x+'</option>').join('');return '<section class="panel"><div class="eyebrow">Checkout</div><h2>Finalizar pedido</h2><form onsubmit="event.preventDefault();reviewOrder()"><div class="form-grid"><div class="field"><label for="name">Nombre completo</label><input id="name" required autocomplete="name"></div><div class="field"><label for="phone">Teléfono</label><input id="phone" required inputmode="tel" autocomplete="tel"></div><div class="field full"><label for="delivery">Entrega</label><select id="delivery" required onchange="deliveryFields()"><option value="">Seleccionar</option><option>Retiro en tienda</option><option>Entrega a domicilio</option></select></div><div id="addressFields" class="field full" hidden><label for="department">Departamento</label><select id="department" onchange="loadDeliveryOptions()"><option value="">Seleccionar departamento</option>'+departments+'</select><label for="municipality">Municipio / ciudad</label><input id="municipality" maxlength="120"><label for="address">Dirección de entrega</label><input id="address" autocomplete="street-address"><label for="reference">Referencia descriptiva</label><input id="reference" autocomplete="address-line2"><div id="deliveryQuote" class="delivery">Selecciona un departamento para consultar entrega.</div></div><div class="field full"><label for="payment">Método de pago</label><select id="payment" required onchange="paymentFields()"><option value="">Seleccionar</option><option value="CASH">Efectivo</option><option value="BANK_TRANSFER">Transferencia bancaria</option><option value="CASH_ON_DELIVERY">Pago contra entrega</option></select></div><div id="transferFields" class="field full" hidden><label for="transferReference">Referencia de transferencia</label><input id="transferReference" maxlength="160" placeholder="Opcional; será verificada antes de marcar el pago como recibido"><label for="transferNote">Nota</label><input id="transferNote" maxlength="500" placeholder="Opcional"></div></div><div class="summary"><div class="row"><b>Estimado del carrito</b><b>'+money(estimate)+'</b></div><p>El total final, incluyendo la tarifa configurada de entrega, se fija en el servidor.</p></div><div class="product-actions"><button type="button" class="small" onclick="go(\'cart\')">Volver al carrito</button><button id="reviewCheckoutButton" class="primary" style="background:#111;color:#fff">Revisar pedido</button></div></form></section>'}
+function checkoutView(){if(hasPendingCheckout())return pendingCheckoutView();++deliveryQuoteVersion;sessionStorage.removeItem('mrDeliveryQuote');trackEvent('checkout_start',{});let c=cart();if(c.length&&!cartReady())return quickPurchaseNotice()+'<div class="panel empty"><h2>Revisa las variantes del carrito</h2><p>Selecciona talla y color con unidades disponibles antes de continuar.</p><button class="primary" onclick="go(\'cart\')">Volver al carrito</button></div>';if(!c.length)return quickPurchaseNotice()+'<div class="panel empty"><h2>No hay productos para comprar</h2><button class="small" onclick="go(\'catalog\')">Ver catálogo</button></div>';let estimate=c.reduce((s,x)=>s+linePrice(x)*x.q,0),departments=HN_DEPARTMENTS.map(x=>'<option value="'+x+'">'+x+'</option>').join('');return '<section class="panel"><div class="eyebrow">Checkout</div><h2>Finalizar pedido</h2>'+quickPurchaseNotice()+'<form onsubmit="event.preventDefault();reviewOrder()"><div class="form-grid"><div class="field"><label for="name">Nombre completo</label><input id="name" required autocomplete="name"></div><div class="field"><label for="phone">Teléfono</label><input id="phone" required inputmode="tel" autocomplete="tel"></div><div class="field full"><label for="delivery">Entrega</label><select id="delivery" required onchange="deliveryFields()"><option value="">Seleccionar</option><option>Retiro en tienda</option><option>Entrega a domicilio</option></select></div><div id="addressFields" class="field full" hidden><label for="department">Departamento</label><select id="department" onchange="loadDeliveryOptions()"><option value="">Seleccionar departamento</option>'+departments+'</select><label for="municipality">Municipio / ciudad</label><input id="municipality" maxlength="120"><label for="address">Dirección de entrega</label><input id="address" autocomplete="street-address"><label for="reference">Referencia descriptiva</label><input id="reference" autocomplete="address-line2"><div id="deliveryQuote" class="delivery">Selecciona un departamento para consultar entrega.</div></div><div class="field full"><label for="payment">Método de pago</label><select id="payment" required onchange="paymentFields()"><option value="">Seleccionar</option><option value="CASH">Efectivo</option><option value="BANK_TRANSFER">Transferencia bancaria</option><option value="CASH_ON_DELIVERY">Pago contra entrega</option></select></div><div id="transferFields" class="field full" hidden><label for="transferReference">Referencia de transferencia</label><input id="transferReference" maxlength="160" placeholder="Opcional; será verificada antes de marcar el pago como recibido"><label for="transferNote">Nota</label><input id="transferNote" maxlength="500" placeholder="Opcional"></div></div><div class="summary"><div class="row"><b>Estimado del carrito</b><b>'+money(estimate)+'</b></div><p>El total final, incluyendo la tarifa configurada de entrega, se fija en el servidor.</p></div><div class="product-actions"><button type="button" class="small" onclick="go(\'cart\')">Volver al carrito</button><button id="reviewCheckoutButton" class="primary" style="background:#111;color:#fff">Revisar pedido</button></div></form></section>'}
 function reviewView(){
  if(hasPendingCheckout())return pendingCheckoutView();
  let d;try{d=JSON.parse(sessionStorage.mrCheckout||'null')}catch{}
@@ -509,8 +594,8 @@ function reviewView(){
  if(!d.reviewed)return '<div class="panel"><h2>Revisa nuevamente la entrega</h2><button class="small" onclick="go(\'checkout\')">Volver al checkout</button></div>';
  const subtotalNow=cartSubtotalMinor();
  d.reviewed=reviewedDelivery(d.deliveryQuote,subtotalNow+d.deliveryQuote.shippingMinor,subtotalNow);sessionStorage.mrCheckout=JSON.stringify(d);
- let estimate=0,lines=c.map(x=>{let p=products.find(y=>y.id===x.id),v=variantFor(p,x),unit=linePrice(x);estimate+=unit*x.q;return `<div class="row cart-line"><span>${escapeHTML(p.name)} · ${escapeHTML(variantLabel(v))} × ${x.q}</span><b>${money(unit*x.q,v.currency||p.currency)}</b></div>`}).join(''),q=d.deliveryQuote||{};
- return `<section class="panel"><div class="eyebrow">Revisión</div><h2>Confirma tu pedido</h2>
+ let estimate=0,lines=c.map(x=>{let p=products.find(y=>y.id===x.id),v=variantFor(p,x),unit=linePrice(x);estimate+=unit*x.q;return `<div class="row cart-line"><div class="cart-product"><img class="cart-thumb" src="${p.image?productImageURL(p.image):'/assets/monogram.svg'}" alt="${escapeHTML(p.name)}"><div class="cart-product-info"><b>${escapeHTML(p.name)}</b><p>${escapeHTML(variantLabel(v))} × ${x.q}</p>${p.publicDescription?`<p class="cart-description">${escapeHTML(p.publicDescription)}</p>`:''}</div></div><b>${money(unit*x.q,v.currency||p.currency)}</b></div>`}).join(''),q=d.deliveryQuote||{};
+ return `<section class="panel"><div class="eyebrow">Revisión</div><h2>Confirma tu pedido</h2>${quickPurchaseNotice()}
  <p><b>${escapeHTML(d.name)}</b> · ${escapeHTML(d.phone)}</p>
  <p>Entrega: ${escapeHTML(d.delivery)}${d.department?' · '+escapeHTML(d.department)+' · '+escapeHTML(d.municipality):''} · Pago: ${escapeHTML(paymentLabel(d.payment))}</p>
  ${d.address?'<p><b>Dirección:</b> '+escapeHTML(d.address)+(d.reference?' · '+escapeHTML(d.reference):'')+'</p>':''}
@@ -632,10 +717,10 @@ async function confirmOrder(){
  try{
   if(!attempt){
    const items=orderItemsFromCart().sort((a,b)=>a.variantId-b.variantId);
-   attempt={items,reviewed:d.reviewed,fingerprint:await checkoutFingerprint(d,items),
+   attempt={items,purchaseMode:isQuickPurchase()?"direct":"cart",reviewed:d.reviewed,fingerprint:await checkoutFingerprint(d,items),
     orderKey:crypto.randomUUID(),fulfillmentKey:crypto.randomUUID(),checkoutKey:crypto.randomUUID()};
    sessionStorage.setItem(checkoutAttemptKey,JSON.stringify(attempt));
-  }else if(!attempt.fingerprint||attempt.fingerprint!==await checkoutFingerprint(d,attempt.items)){
+  }else if((attempt.purchaseMode||"cart")!==(isQuickPurchase()?"direct":"cart")||!attempt.fingerprint||attempt.fingerprint!==await checkoutFingerprint(d,attempt.items)){
    announce('El pedido original cambió. Revisa tus pedidos antes de iniciar otra compra');return;
   }
   announce('Registrando tu pedido…');
@@ -665,9 +750,9 @@ async function confirmOrder(){
   sessionStorage.mrLastFulfillment=JSON.stringify(ff);
   const completed=new Map(attempt.items.map(item=>[item.variantId,item.quantity]));
   const remaining=cart().map(line=>({...line,q:line.q-(completed.get(line.variantId)||0)})).filter(line=>line.q>0);
-  if(remaining.length)save(remaining);else{localStorage.removeItem('mrCart');count()}
+  if(attempt.purchaseMode==='direct'){sessionStorage.removeItem(quickCartKey);count()}else if(remaining.length)save(remaining);else{localStorage.removeItem('mrCart');count()}
   sessionStorage.removeItem(checkoutAttemptKey);sessionStorage.removeItem('mrCheckout');sessionStorage.removeItem('mrDeliveryQuote');
-  announce('Pedido '+attempt.orderNumber+' confirmado');go('success');
+  announce('Pedido '+attempt.orderNumber+' confirmado');go('success');if(attempt.purchaseMode==='direct')await syncCatalog();
  }catch(e){
   if(knownOrder&&e.status===409&&['order_not_fulfillable','order_not_checkoutable','reservation_expired','reservation_invalid','reservation_not_available','reservation_not_active'].includes(e.message)){
    try{if(await closeExpiredCheckout(await currentCheckoutOrder(knownOrder)))return}catch{}
@@ -966,6 +1051,6 @@ function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttri
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}
-async function syncCatalog(){catalogState='loading';render();try{const r=await fetch('/api/v1/products?status=active');if(!r.ok)throw new Error('catalog_'+r.status);const j=await r.json(),d=Array.isArray(j.data)?j.data:[],list=d.map(x=>({id:'c'+x.id,name:x.name,dept:x.category||'Otros',brand:x.brand||'',condition:conditionLabel(x.defaultCondition)?x.defaultCondition:'',price:catalogPrice(x),currency:x.currency||'HNL',stock:Math.max(0,Number(x.stock)||0),image:Array.isArray(x.images)&&x.images[0]?x.images[0].url||'':"",images:Array.isArray(x.images)?x.images:[],variants:Array.isArray(x.variants)?x.variants.map(v=>({id:v.id,sku:v.sku||'',barcode:v.barcode||'',size:v.size||'',color:v.color||'',price:Number(v.price)||0,currency:v.currency||x.currency||'HNL',available:Math.max(0,Number(v.available)||0)})):[],icon:'🛍️'}));catalogState='ready';products.splice(0,products.length,...list);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);list.forEach(p=>authoritativeStock[p.id]=p.stock);const ids=new Set(list.map(p=>p.id));save(cart().filter(x=>ids.has(x.id)));render()}catch{catalogState='error';products.splice(0,products.length);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);render();announce('Catálogo temporalmente no disponible')}}
+async function syncCatalog(){catalogState='loading';render();try{const r=await fetch('/api/v1/products?status=active');if(!r.ok)throw new Error('catalog_'+r.status);const j=await r.json(),d=Array.isArray(j.data)?j.data:[],list=d.map(x=>({id:'c'+x.id,name:x.name,dept:x.category||'Otros',brand:x.brand||'',publicDescription:typeof x.publicDescription==='string'?x.publicDescription:'',condition:conditionLabel(x.defaultCondition)?x.defaultCondition:'',price:catalogPrice(x),currency:x.currency||'HNL',stock:Math.max(0,Number(x.stock)||0),image:Array.isArray(x.images)&&x.images[0]?x.images[0].url||'':"",images:Array.isArray(x.images)?x.images:[],variants:Array.isArray(x.variants)?x.variants.map(v=>({id:v.id,sku:v.sku||'',barcode:v.barcode||'',size:v.size||'',color:v.color||'',price:Number(v.price)||0,currency:v.currency||x.currency||'HNL',available:Math.max(0,Number(v.available)||0)})):[],icon:'🛍️'}));catalogState='ready';products.splice(0,products.length,...list);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);list.forEach(p=>authoritativeStock[p.id]=p.stock);const ids=new Set(list.map(p=>p.id));save(cart().filter(x=>ids.has(x.id)));render()}catch{catalogState='error';products.splice(0,products.length);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);render();announce('Catálogo temporalmente no disponible')}}
 brand.onclick=()=>{brand.classList.remove('spin');void brand.offsetWidth;brand.classList.add('spin')};brand.ontransitionend=()=>brand.classList.remove('spin');addEventListener('hashchange',render);render();syncCatalog();
 </script><script src="/assets/brand-journey.js?v=1" defer></script><script type="module" src="/crown3d.js"></script><footer class="footer-main"><div><h3>MR עדולם</h3><p>Compra productos seleccionados en Honduras.</p></div><div><h4>Comprar</h4><a href="#/catalog">Catálogo</a><a href="#/cart">Carrito</a><a href="#/orders">Mis pedidos</a></div><div><h4>Ayuda</h4><a href="#/account">Mi cuenta</a><a href="#/connect">Contacto</a><a href="#/brand">Sobre MR עדולם</a></div><div><h4>Tienda</h4><p>Precios en HNL.<br>Disponibilidad actualizada.</p></div></footer></body></html>

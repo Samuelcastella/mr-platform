@@ -2541,10 +2541,12 @@ async function catalogPage(url:URL,session:Session){
 
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const n=url.searchParams.get("n")||"";
-  const messages:any={created:"Producto creado.",updated:"Estado actualizado.",variant:"Variante agregada.",stock:"Stock actualizado.",image:"Imagen agregada.",photo:"No se pudo guardar la foto. Usa JPG, PNG o WebP de hasta 4 MB.",error:"No se pudo completar la acción."};
+  const messages:any={created:"Producto creado.",updated:"Estado actualizado.",variant:"Variante agregada.",stock:"Stock actualizado.",image:"Imagen agregada.",photo:"No se pudo guardar la foto. Usa JPG, PNG o WebP de hasta 4 MB.",description:"Descripción pública guardada.",descriptionConflict:"La ficha cambió. Revisa el texto actual antes de volver a guardar.",error:"No se pudo completar la acción."};
   const notice=messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 
+  const catalogPermissions=Array.isArray(session.user?.permissions)?session.user.permissions:[];
   const cards=rows.length?rows.map((p:any)=>{
+    const editPublicDescription=catalogPermissions.includes("catalog.write")&&(p.status!=="active"||catalogPermissions.includes("catalog.publish"));
     const variants=Array.isArray(p.variants)?p.variants:[];
     const images=Array.isArray(p.images)?p.images:[];
     const storedImage=images[0]?.url||"";
@@ -2569,6 +2571,16 @@ async function catalogPage(url:URL,session:Session){
         </form>
       </div>
       ${vars}
+      <details style="margin-top:12px"><summary>Descripción pública de ficha</summary>
+        ${editPublicDescription?`<form method="post" action="/catalog/products/${Number(p.id)}/public-description" class="toolbar" style="margin-top:10px">
+          <input type="hidden" name="csrf" value="${esc(session.csrf)}">
+          <input type="hidden" name="expectedPublicDescriptionEncoded" value="${esc(encodeURIComponent(p.public_description||""))}">
+          <label>Texto visible para clientes<textarea name="publicDescription" maxlength="1200" rows="4">${esc(p.public_description||"")}</textarea></label>
+          <p class="meta">Describe sólo datos reales: condición, medidas o detalles que hayas comprobado. Vacío elimina la descripción pública; no cambia precio, fotos ni inventario.</p>
+          <label><input type="checkbox" name="confirmed" value="yes" required> Confirmo la descripción para mostrarse públicamente si el producto está publicado.</label>
+          <button>Guardar descripción pública</button>
+        </form>`:`<p>${esc(p.public_description||"Sin descripción pública")}</p><p class="meta">Tu rol no permite editar esta ficha publicada.</p>`}
+      </details>
       <details style="margin-top:12px"><summary>Clasificación comercial</summary>
         <form method="post" action="/catalog/products/${Number(p.id)}/classification" class="toolbar" style="margin-top:10px">
           <input type="hidden" name="csrf" value="${esc(session.csrf)}">
@@ -2620,6 +2632,8 @@ async function catalogPage(url:URL,session:Session){
         <label>Nombre<input name="name" required maxlength="180"></label>
         <label>Categoría<input name="category" maxlength="120"></label>
         <label>Marca<input name="brand" maxlength="120" value="MR עדולם"></label>
+        <label>Descripción pública (opcional)<textarea name="publicDescription" maxlength="1200" rows="3"></textarea></label>
+        <label><input type="checkbox" name="publicDescriptionConfirmed" value="yes"> Confirmo que el texto podrá mostrarse a clientes.</label>
         <label>Modelo comercial<select name="commercialModel" required><option value="" selected disabled>Seleccionar</option><option value="third_party">Third party</option><option value="curated">Curated</option><option value="private_label">Private label</option><option value="owned">Owned</option></select></label>
         <label>Condición<select name="defaultCondition" required><option value="" selected disabled>Seleccionar</option><option value="new">Nuevo</option><option value="second_hand">Segunda mano</option><option value="refurbished">Reacondicionado</option></select></label>
         <label>Estado<select name="status"><option value="draft">Borrador</option><option value="active">Publicar ahora</option></select></label>
@@ -3798,6 +3812,8 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
           name:String(fd.get("name")||"").trim(),
           category:String(fd.get("category")||"").trim(),
           brand:String(fd.get("brand")||"").trim(),
+          publicDescription:String(fd.get("publicDescription")||""),
+          publicDescriptionConfirmed:fd.get("publicDescriptionConfirmed")==="yes",
           commercialModel:String(fd.get("commercialModel")||"").trim(),
           defaultCondition:String(fd.get("defaultCondition")||"").trim(),
           imageUrl:String(fd.get("imageUrl")||"").trim()||null,
@@ -3814,6 +3830,19 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
         }
       });
       return redirect("/catalog?n="+(result.body?.error==="invalid_photo"?"photo":catalogResult(result,"created")));
+    }
+
+    const publicDescriptionMatch=url.pathname.match(/^\/catalog\/products\/(\d+)\/public-description$/);
+    if(publicDescriptionMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      let prior:string|null;
+      try{if(!fd.has("expectedPublicDescriptionEncoded"))return html("Solicitud inválida",403);prior=decodeURIComponent(String(fd.get("expectedPublicDescriptionEncoded")||""))||null}catch{return html("Solicitud inválida",403)}
+      const result=await api("/v1/internal/catalog/products/"+Number(publicDescriptionMatch[1])+"/public-description",{
+        method:"PATCH",cookieHeader:session.cookieHeader,csrf:session.csrf,
+        body:{confirmed:true,publicDescription:String(fd.get("publicDescription")||""),expectedPublicDescription:prior}
+      });
+      return redirect("/catalog?n="+(result.body?.error==="public_description_conflict"?"descriptionConflict":result.response?.ok&&result.body?.product?"description":"error"));
     }
 
     const cps=url.pathname.match(/^\/catalog\/products\/(\d+)\/status$/);
