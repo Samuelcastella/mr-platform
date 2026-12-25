@@ -534,6 +534,10 @@ async function addContact(req: Request, db: DB, customerId: number) {
 }
 
 async function updateContact(req: Request, db: DB, contactId: number) {
+  // Authorize before looking up private identifiers to prevent enumeration.
+  const auth = await authorizeInternal(req, db, "customers.write", { mutation: true });
+  if (!auth.ok) return auth.response;
+
   let body: any;
   try {
     body = await req.json();
@@ -548,8 +552,6 @@ async function updateContact(req: Request, db: DB, contactId: number) {
     LIMIT 1`;
   if (!current.length) return json({ error: "not_found" }, 404);
 
-  const auth = await authorizeInternal(req, db, "customers.write", { mutation: true });
-  if (!auth.ok) return auth.response;
 
   const type =
     body?.type === undefined ? current[0].type : clean(body.type, 20).toUpperCase();
@@ -565,6 +567,7 @@ async function updateContact(req: Request, db: DB, contactId: number) {
   if (!CONTACT_TYPES.has(type)) return json({ error: "invalid_contact_type" }, 400);
   if (!rawValue) return json({ error: "contact_value_required" }, 400);
   const normalized = normalizeContact(type, rawValue);
+  if (!normalized) return json({ error: "invalid_contact_value" }, 400);
 
   const row: any = await db.begin(async (tx: DB) => {
     if (isPrimary && active) {
@@ -582,6 +585,10 @@ async function updateContact(req: Request, db: DB, contactId: number) {
       SET type = ${type},
           raw_value = ${rawValue},
           normalized_value = ${normalized},
+          verified_at = CASE
+            WHEN type IS DISTINCT FROM ${type}
+              OR normalized_value IS DISTINCT FROM ${normalized}
+            THEN NULL ELSE verified_at END,
           label = ${label},
           is_primary = ${active ? isPrimary : false},
           active = ${active},
@@ -691,6 +698,10 @@ async function addAddress(req: Request, db: DB, customerId: number) {
 }
 
 async function updateAddress(req: Request, db: DB, addressId: number) {
+  // Authorize before looking up private identifiers to prevent enumeration.
+  const auth = await authorizeInternal(req, db, "customers.write", { mutation: true });
+  if (!auth.ok) return auth.response;
+
   let body: any;
   try {
     body = await req.json();
@@ -705,8 +716,6 @@ async function updateAddress(req: Request, db: DB, addressId: number) {
     LIMIT 1`;
   if (!current.length) return json({ error: "not_found" }, 404);
 
-  const auth = await authorizeInternal(req, db, "customers.write", { mutation: true });
-  if (!auth.ok) return auth.response;
 
   const row0 = current[0];
   const recipientName =
