@@ -7,6 +7,7 @@ import { SQL } from "bun";
 import { readConnection, startupBudget, probeDatabase, sharedProbe, waitForDatabase, safeDbCode } from "./startup-readiness";
 import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
+import { parseReservationLocation, resolveReservationLocation } from "./reservation-location";
 import { handlePhonePickup } from "./phone-pickup";
 import { ensureCancellationReviewSchema, handleCancellationReview } from "./cancellation-review";
 import { ensureWebPickupCashSchema, handleWebPickupCash } from "./web-pickup-cash";
@@ -323,6 +324,10 @@ const server=Bun.serve({
     if (url.pathname === "/v1/products" && req.method === "GET") {
       const requestedStatus = url.searchParams.get("status");
       if (requestedStatus && requestedStatus !== "active") return json({data:[]});
+      const requestedLocation = parseReservationLocation(url.searchParams.get("locationId"));
+      if (requestedLocation === undefined) return json({ error: "invalid_location" }, 400);
+      const locationId = await resolveReservationLocation(db, requestedLocation);
+      if (requestedLocation !== null && locationId === null) return json({ error: "invalid_location" }, 400);
       const rows = await db`
         SELECT
           p.id, p.name, p.slug, p.category, p.brand, p.status,
@@ -371,7 +376,7 @@ const server=Bun.serve({
             pv.price, pv.currency,
             COALESCE(SUM(i.quantity - i.reserved), 0)::int AS available
           FROM product_variants pv
-          LEFT JOIN inventory i ON i.variant_id = pv.id
+          LEFT JOIN inventory i ON i.variant_id = pv.id AND i.location_id = ${locationId}::bigint
           WHERE pv.active
           GROUP BY pv.id
         ) v ON v.product_id = p.id
@@ -379,7 +384,7 @@ const server=Bun.serve({
         GROUP BY p.id
         ORDER BY p.id DESC
         LIMIT 100`;
-      return json({ data: rows });
+      return json({ data: rows, locationId });
     }
 
     const cancellationReviewResponse=await handleCancellationReview(req,url,db);
