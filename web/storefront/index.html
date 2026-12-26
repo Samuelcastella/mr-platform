@@ -1475,11 +1475,12 @@ let requestVerification=new Map(),requestsBusy=false;
 function quantityResponseMarkup(x,verification){
  const q=verification?.inquiry?.moreUnits,r=verification?.inquiry?.moreUnitsResponse;
  if(q?.quantityMeaning!=='total_requested')return x.quantityRequest?'<p>Respuesta de cantidad por consultar.</p>':'';
+ const quotedCurrency=['USD','HNL'].includes(r?.currency)?r.currency:null;
  const available=r?.availability==='confirmed'?'Cantidad confirmada: '+r.confirmedQuantity+' de '+q.totalQuantity+' unidades totales':r?.availability==='unavailable'?'No disponible: 0 unidades confirmadas':'Disponibilidad sin confirmar';
  const destination=q.deliveryIntent?.kind==='delivery_quote'&&q.deliveryIntent?.quoteStatus==='pending'?q.deliveryIntent:null;
  const deliveryModeLabel=({CONSOLIDATED:'Consolidada',STANDARD:'Estándar',EXPRESS:'Exprés',FLEXIBLE:'Flexible, comparar opciones'})[destination?.preferredMode];
  const destinationMarkup=destination?'<div><b>Destino de entrega solicitado:</b><p>'+escapeHTML([destination.city,destination.region,destination.countryName].filter(Boolean).join(', '))+'</p>'+(destination.preferredCarrier?'<p>Paquetería preferida (sin confirmar): '+escapeHTML(destination.preferredCarrier)+'</p>':'')+(deliveryModeLabel?'<p>Modalidad preferida (sin confirmar): '+escapeHTML(deliveryModeLabel)+'</p>':'')+'<p>Envío por cotizar. No hay tarifa, cobertura ni plazo confirmado.</p></div>':'';
- return '<div class="delivery"><b>'+escapeHTML(q.productName)+' · '+escapeHTML(q.size||'')+' '+escapeHTML(q.color||'')+'</b><p>Solicitaste '+escapeHTML(q.totalQuantity)+' unidades totales.</p>'+destinationMarkup+'<p>'+(r?'Respuesta registrada.':'Respuesta pendiente.')+'</p><p>'+escapeHTML(available)+'</p><p>Precio unitario: '+(Number.isSafeInteger(r?.unitPriceMinor)?escapeHTML(money(r.unitPriceMinor/100,'HNL')):'Sin confirmar')+'</p><p>'+(destination?'Total de productos (no incluye envío): ':'Total informado: ')+(Number.isSafeInteger(r?.totalPriceMinor)?escapeHTML(money(r.totalPriceMinor/100,'HNL')):'Sin confirmar')+'</p><p>Fecha de disponibilidad confirmada: '+escapeHTML(r?.readyDate||'Sin confirmar')+'</p>'+(r?.message?'<p>'+escapeHTML(r.message)+'</p>':'')+'<p>Respuesta informativa. No es un pedido, reserva ni pago.</p></div>';
+ return '<div class="delivery"><b>'+escapeHTML(q.productName)+' · '+escapeHTML(q.size||'')+' '+escapeHTML(q.color||'')+'</b><p>Solicitaste '+escapeHTML(q.totalQuantity)+' unidades totales.</p>'+destinationMarkup+'<p>'+(r?'Respuesta registrada.':'Respuesta pendiente.')+'</p><p>'+escapeHTML(available)+'</p><p>Precio unitario: '+(quotedCurrency&&Number.isSafeInteger(r?.unitPriceMinor)?escapeHTML(quotedCurrency+' '+(r.unitPriceMinor/100).toLocaleString('es-HN',{minimumFractionDigits:2,maximumFractionDigits:2})):'Sin confirmar')+'</p><p>'+(destination?'Total de productos (no incluye envío): ':'Total informado: ')+(quotedCurrency&&Number.isSafeInteger(r?.totalPriceMinor)?escapeHTML(quotedCurrency+' '+(r.totalPriceMinor/100).toLocaleString('es-HN',{minimumFractionDigits:2,maximumFractionDigits:2})):'Sin confirmar')+'</p><p>Fecha de disponibilidad confirmada: '+escapeHTML(r?.readyDate||'Sin confirmar')+'</p>'+(r?.message?'<p>'+escapeHTML(r.message)+'</p>':'')+'<p>Respuesta informativa. No es un pedido, reserva ni pago.</p></div>';
 }
 function requestsView(){
  const list=requestsStore();
@@ -1496,7 +1497,7 @@ async function refreshRequests(){
  for(const x of list)requestVerification.set(String(x.id),{token:x.token,ok:false,pending:true});
  if(location.hash==='#/requests')render();let failed=0;
  await Promise.all(list.map(async x=>{try{
-  const r=await fetch('/api/v1/inquiries/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token),{cache:'no-store'});
+  const r=await fetch('/api/v1/inquiries/'+encodeURIComponent(x.id)+'?token='+encodeURIComponent(x.token)+'&quoteCurrency=explicit',{cache:'no-store'});
   if(!r.ok)throw Error('verification_failed');const j=await r.json(),i=j.inquiry;
   if(!i||String(i.id)!==String(x.id)||i.kind!==x.kind)throw Error('verification_failed');
   requestVerification.set(String(x.id),{token:x.token,ok:true,at:Date.now(),inquiry:i});
