@@ -1,5 +1,5 @@
 import { workspaceScript } from "./workspace-script";
-import { recoveryPage, recoveryScript } from "./staff-recovery-page";
+import { recoveryPage, recoveryScript, recoveryUnavailablePage } from "./staff-recovery-page";
 import { catalogPhotoForm, photoBase64, photoPicker, photoScript } from "./catalog-photo-form";
 import { integrationBaseline } from "./integration-matrix";
 import { renderWorkspaceFlowMap } from "./workspace-flow-map";
@@ -107,6 +107,7 @@ async function api(
     csrf?:string;
     idempotencyKey?:string;
     body?:unknown;
+    signal?:AbortSignal;
   }={}
 ){
   if(!API_BASE) return {response:null,body:{error:"api_not_configured"} as any};
@@ -121,6 +122,7 @@ async function api(
       method:options.method||"GET",
       headers,
       body:options.body===undefined?undefined:JSON.stringify(options.body),
+      signal:options.signal,
       redirect:"manual"
     });
     const body=await response.json().catch(()=>({}));
@@ -280,8 +282,20 @@ function shell(content:string,session:Session){
 </style></head><body><div class="ws-layout"><aside class="ws-side" id="ws-side" aria-label="Navegación principal"><div class="ws-brand">MR עדולם<small>CONTROL CENTER · WORKSPACE</small></div><nav id="ws-nav"><section class="ws-group"><h2>GENERAL</h2><a href="/" class="ws-link" data-route="/">Inicio</a><a href="/workspace" class="ws-link" data-route="/workspace">Mapa operativo</a><a href="/work-queue" class="ws-link" data-route="/work-queue">Bandejas de trabajo</a><a href="/health-desk" class="ws-link" data-route="/health-desk">Health Desk</a><a href="/integration-matrix" class="ws-link" data-route="/integration-matrix">Integraciones</a></section><section class="ws-group"><h2>COMERCIO</h2><a href="/orders" class="ws-link" data-route="/orders">Pedidos</a>${cancelReviewLink(session)?'<a href="/cancellation-reviews" class="ws-link" data-route="/cancellation-reviews">Revisión de cancelaciones</a>':""}${webCashLink(session)?'<a href="/payments/web-pickup" class="ws-link" data-route="/payments/web-pickup">Cobros de retiro web</a>':""}<a href="/customers" class="ws-link" data-route="/customers">Clientes</a><a href="/catalog" class="ws-link" data-route="/catalog">Catálogo</a><a href="/credit" class="ws-link" data-route="/credit">Crédito</a><a href="/returns" class="ws-link" data-route="/returns">Devoluciones</a>${cashLogLink(session)?'<a href="/reports/cash-log" class="ws-link" data-route="/reports/cash-log">Consulta de caja</a>':""}</section><section class="ws-group"><h2>OPERACIONES</h2><a href="/inventory-adjustments" class="ws-link" data-route="/inventory-adjustments">Inventario</a><a href="/purchases" class="ws-link" data-route="/purchases">Compras</a><a href="/fulfillment" class="ws-link" data-route="/fulfillment">Entregas</a><a href="/traceability" class="ws-link" data-route="/traceability">Trazabilidad</a><a href="/quality-control" class="ws-link" data-route="/quality-control">Calidad</a></section><section class="ws-group"><h2>PROVEEDORES Y PRODUCCIÓN</h2><a href="/suppliers" class="ws-link" data-route="/suppliers">Proveedores</a><a href="/manufacturers" class="ws-link" data-route="/manufacturers">Fabricantes</a><a href="/product-specifications" class="ws-link" data-route="/product-specifications">Especificaciones</a><a href="/production" class="ws-link" data-route="/production">Producción</a><a href="/landed-cost" class="ws-link" data-route="/landed-cost">Costeo</a><a href="/vendor-review" class="ws-link" data-route="/vendor-review">Revisión</a><a href="/sourcing" class="ws-link" data-route="/sourcing">Sourcing</a><a href="/supplier-evaluations" class="ws-link" data-route="/supplier-evaluations">Evaluaciones</a></section><section class="ws-group"><h2>INTELIGENCIA</h2><a href="/product-intelligence" class="ws-link" data-route="/product-intelligence">Inteligencia</a><a href="/assortment-decisions" class="ws-link" data-route="/assortment-decisions">Decisiones</a><a href="/economic-readiness" class="ws-link" data-route="/economic-readiness">Políticas</a></section></nav></aside><div class="ws-main"><div class="ws-top"><a class="ws-skip" href="#main-content">Saltar al contenido</a><button class="ws-menu" type="button" aria-controls="ws-side" aria-expanded="false"">☰ Menú</button><input class="ws-search" type="search" placeholder="Buscar módulo…" aria-label="Buscar módulo" aria-controls="ws-nav""><span id="ws-search-status" role="status" aria-live="polite" class="ws-search-status"></span><span class="user">${esc(session.actor)}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button class="ghost">Salir</button></form></div><main class="wrap" id="main-content">${content}</main></div></div><script src="/assets/workspace.js" defer></script></body></html>`;
 }
 
+function recoveryOrigin() {
+  if (Bun.env.STAFF_RECOVERY_ENABLED !== "true") return null;
+  const raw = Bun.env.STAFF_RECOVERY_ORIGIN || "";
+  try {
+    const origin = new URL(raw);
+    const localQa = origin.protocol === "http:" && origin.hostname === "127.0.0.1";
+    if (origin.origin === raw && !origin.username && !origin.password &&
+        (origin.protocol === "https:" || localQa)) return raw;
+  } catch {}
+  return null;
+}
+
 function loginPage(message=""){
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso · MR עדולם</title><style>${css}</style></head><body><main class="login"><div class="eyebrow">Acceso privado</div><h1>MR עדולם Control Center</h1><p class="meta">Usa tu identidad individual de StaffUser. Las acciones quedan vinculadas a tu usuario y permisos.</p>${message?`<div class="notice">${esc(message)}</div>`:""}<form method="post" action="/login"><label>Correo<input type="email" name="email" autocomplete="username" required maxlength="254"></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label><button>Entrar</button></form></main></body></html>`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso · MR עדולם</title><style>${css}</style></head><body><main class="login"><div class="eyebrow">Acceso privado</div><h1>MR עדולם Control Center</h1><p class="meta">Usa tu identidad individual de StaffUser. Las acciones quedan vinculadas a tu usuario y permisos.</p>${message?`<div class="notice">${esc(message)}</div>`:""}<form method="post" action="/login"><label>Correo<input type="email" name="email" autocomplete="username" required maxlength="254"></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label><button>Entrar</button></form><p class="meta"><strong>¿Olvidaste la contraseña?</strong> Solicita ayuda al responsable autorizado de MR עדולם desde tu correo registrado. No compartas tu contraseña ni códigos. ${recoveryOrigin()?"Si recibes un enlace de recuperación, ábrelo completo desde tu correo.":"El envío por correo no está habilitado en este panel."}</p></main></body></html>`;
 }
 
 function setupPage(){
@@ -424,9 +438,10 @@ async function dashboard(url:URL,session:Session){
 
   const items=rows.length?rows.map((r:any)=>`
     <article class="item">
-      <div class="item-head"><div><span class="pill ${Number(r.priority)>=2?"high":""}">${esc(labels[r.kind]||r.kind)}</span><h3>#${r.id} · ${esc(r.name)}</h3><div class="meta">${esc(r.contact)} · ${esc(r.country_code||"Sin país")} · ${new Date(r.created_at).toLocaleString("es-HN")}${r.product_name?" · "+esc(r.product_name):""}</div></div><span class="pill">${esc(labels[r.status]||r.status)}</span></div>
+      <div class="item-head"><div><span class="pill ${Number(r.priority)>=2?"high":""}">${esc(labels[r.kind]||r.kind)}</span><h3>#${r.id} · ${esc(r.name)}</h3><div class="meta">${esc(r.contact)} · País de contacto: ${esc(r.country_code||"Sin indicar")} · ${new Date(r.created_at).toLocaleString("es-HN")}${r.product_name?" · "+esc(r.product_name):""}</div></div><span class="pill">${esc(labels[r.status]||r.status)}</span></div>
       <div class="message">${esc(r.message||"Sin mensaje")}</div>
       ${r.more_units?.quantityMeaning==="total_requested"?`<div class="suggest"><b>Solicitud de cantidad total: ${Number(r.more_units.totalQuantity)} unidades</b><br>${esc(r.more_units.productName)} · SKU ${esc(r.more_units.sku)} · Talla ${esc(r.more_units.size||"—")} · Color ${esc(r.more_units.color||"—")}<br>${r.more_units_response?"Respuesta registrada. ":"Respuesta pendiente. "}Contacto autorizado solamente para esta solicitud; no es un pedido ni confirma stock, precio o plazo.</div>`:""}
+      ${r.more_units?.deliveryIntent?.kind==="delivery_quote"&&r.more_units.deliveryIntent.quoteStatus==="pending"?`<div class="suggest"><b>Destino de entrega solicitado:</b> ${esc([r.more_units.deliveryIntent.city,r.more_units.deliveryIntent.region,r.more_units.deliveryIntent.countryName].filter(Boolean).join(", "))}${r.more_units.deliveryIntent.preferredCarrier?`<br>Paquetería preferida (sin confirmar): ${esc(r.more_units.deliveryIntent.preferredCarrier)}`:""}${r.more_units.deliveryIntent.preferredMode?`<br>Modalidad preferida (sin confirmar): ${esc(({CONSOLIDATED:"Consolidada",STANDARD:"Estándar",EXPRESS:"Exprés",FLEXIBLE:"Flexible, comparar opciones"} as Record<string,string>)[r.more_units.deliveryIntent.preferredMode]||"Sin confirmar")}`:""}<br>Envío por cotizar. No hay tarifa, cobertura ni plazo confirmado. La respuesta de precio del producto no incluye transporte.</div>`:""}
 
       ${r.more_units?.quantityMeaning==="total_requested"?`<div class="panel"><b>Respuesta al cliente</b>
         ${r.more_units_response?`<p>Revisión ${Number(r.more_units_response.revision)} · ${esc(({confirmed:"Cantidad confirmada",unconfirmed:"Sin confirmar",unavailable:"No disponible"} as Record<string,string>)[r.more_units_response.availability]||"Sin confirmar")} · Cantidad total: ${esc(r.more_units_response.confirmedQuantity??"Sin confirmar")} · Precio unitario: ${r.more_units_response.unitPriceMinor==null?"Sin confirmar":esc(hnlMinor(r.more_units_response.unitPriceMinor))} · Fecha: ${esc(r.more_units_response.readyDate||"Sin confirmar")}</p><p>${esc(r.more_units_response.message||"")}</p>`:"<p>Sin respuesta registrada.</p>"}
@@ -659,12 +674,13 @@ async function ordersPage(url:URL,session:Session){
     CANCELLED:[]
   };
   const cards=rows.length?rows.map((r:any)=>{
-    const targets=(next[String(r.status)]||[]).filter(x=>!r.cancellation_review_active&&(x!=="CANCELLED"||!r.cancellation_requires_review)
+    const targets=(next[String(r.status)]||[]).filter(x=>!r.cancellation_review_active&&!r.address_review_active&&(x!=="CANCELLED"||!r.cancellation_requires_review)
       &&(!r.has_fulfillment||x==="CONFIRMED"||x==="CANCELLED"||(r.status==="DELIVERED"&&x==="COMPLETED")));
     const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.id)+'">Gestionar retiro telefónico</a></p>':targets.length
       ?'<form method="post" action="/orders/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="240" placeholder="Opcional"></label><button>Actualizar</button></form>'
       :"";
     const cancellationHelp=r.cancellation_requires_review&&!r.managed_phone_pickup&&["PENDING_CONFIRMATION","CONFIRMED","PROCESSING","READY"].includes(r.status)?'<p>Cancelación con gestión de pago: requiere revisión financiera. No implica un reembolso.</p>':"";
+    const addressHold=r.address_review_active?'<p><strong>Corrección de dirección activa.</strong> Preparación y despacho en pausa.</p>':"";
     const hold=r.cancellation_review_active?'<p><strong>Revisión de cancelación activa.</strong> No prepares ni entregues este pedido.</p>'+cancelReviewLink(session):"";
     const deliveryHelp=r.has_fulfillment&&!r.managed_phone_pickup&&["CONFIRMED","PROCESSING","READY","SHIPPED"].includes(r.status)?'<p><a href="/fulfillment">Continuar en Entregas</a></p>':"";
     return '<article id="order-'+Number(r.id)+'" class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.channel||"WEB")+'</div><h3>'+esc(r.order_number||("#"+r.id))+'</h3><div class="meta">'+esc(r.customer_name||"Cliente sin nombre")+' · '+esc(r.customer_phone||"Sin teléfono")+'</div></div><div><span class="pill">'+esc(r.status)+'</span><div style="margin-top:8px">'+esc(hnlMinor(r.grand_total_minor,r.currency||"HNL"))+'</div></div></div>'+form+cancellationHelp+hold+deliveryHelp+'</article>';
@@ -1775,6 +1791,23 @@ async function webCashPage(url:URL,session:Session,id?:number){
  return html(shell(heading+'<p><a href="/payments/web-pickup/holds'+(r.body.locationId?'?locationId='+Number(r.body.locationId):'')+'">Consultar plazos de retiro</a></p><form method="get" action="/payments/web-pickup" class="toolbar phone-form"><label>Ubicación<select name="locationId" required><option value="">Elige una ubicación</option>'+options+'</select></label><button>Consultar cobros</button></form><section class="queue">'+(rows.length?rows.map(card).join(""):'<p>'+ (r.body.locationId?"Sin retiros web en efectivo en esta ubicación.":"Selecciona la ubicación de caja.")+'</p>')+'</section>',session));
 }
 
+async function addressReviewsPage(url:URL,session:Session){
+ const loc=url.searchParams.get("locationId"),detail=url.searchParams.get("reviewId"),base="/v1/internal/address-reviews";
+ const r=await api(base+(loc?"?locationId="+encodeURIComponent(loc):""),{cookieHeader:session.cookieHeader});
+ const heading='<div class="eyebrow">Entregas</div><h1>Correcciones de dirección</h1><p>Las solicitudes activas detienen preparación y despacho. No cambian el destino ni el pago.</p><p><a href="/fulfillment">Volver a entregas</a></p>';
+ if(!r.response?.ok)return html(shell(heading+'<p>Acceso insuficiente o solicitudes no disponibles.</p>',session));
+ const options=(r.body.locations||[]).map((l:any)=>'<option value="'+Number(l.id)+'"'+(String(l.id)===loc?' selected':'')+'>'+esc(l.name)+'</option>').join("");
+ let cards=(r.body.data||[]).map((d:any)=>'<article class="item"><h3>'+esc(d.orderNumber)+'</h3><p>'+esc(d.status)+'</p><a href="/address-reviews?locationId='+Number(loc)+'&amp;reviewId='+Number(d.id)+'">Revisar solicitud</a></article>').join("");
+ if(detail&&/^\d+$/.test(detail)&&(r.body.data||[]).some((d:any)=>String(d.id)===detail)){
+  const out=await api(base+"/"+detail,{cookieHeader:session.cookieHeader}),d=out.body?.review;
+  if(out.response?.ok&&d&&Number(d.locationId)===Number(loc)){
+   const dest=(o:any)=>'<p>'+esc(o?.department||"")+' · '+esc(o?.municipality||"")+'</p><p>'+esc(o?.addressLine||"")+'</p><p>Referencia: '+esc(o?.addressReference||"—")+'</p>';
+   const form=(action:string,description:string,label:string)=>'<form method="post" class="toolbar phone-form" action="/address-reviews/'+Number(d.id)+'/'+action+'"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="locationId" value="'+Number(loc)+'"><label><input type="checkbox" name="confirmed" value="yes" required> '+description+'</label><button>'+label+'</button></form>';
+   cards='<article class="item"><h2>Solicitud #'+Number(d.id)+'</h2><p>'+esc(d.status)+'</p><h3>Dirección original</h3>'+dest(d.originalDestination)+'<h3>Dirección solicitada (no aplicada)</h3>'+dest(d.proposedDestination)+(d.status==="REQUESTED"?form("review","Comprobar la cotización vigente. Se mantiene la pausa.","Iniciar revisión"):d.status==="REVIEWING"||d.status==="NEEDS_CUSTOMER_RECONFIRMATION"?form("reject","Verifiqué con el titular que puede recibir en la dirección original. Entiendo que rechazar permite reanudar al destino original.","Rechazar y mantener dirección original")+'<p>No se puede aplicar un nuevo destino. Si no se comprobó la dirección original, conserva la pausa.</p>':'')+'</article>'+cards;
+  }
+ }
+ return html(shell(heading+opsNotice(url)+'<form method="get" action="/address-reviews" class="toolbar"><label>Ubicación<select name="locationId" required><option value="">Selecciona ubicación</option>'+options+'</select></label><button>Consultar solicitudes</button></form><section class="queue">'+(cards||'<p>No hay solicitudes activas en la ubicación seleccionada.</p>')+'</section>',session));
+}
 async function fulfillmentPage(url:URL,session:Session){
   const result=await api("/v1/internal/fulfillments",{cookieHeader:session.cookieHeader});
   if(result.response?.status===403)return shell('<div class="panel empty"><h2>Acceso insuficiente</h2><p>Falta permiso fulfillment.read.</p></div>',session);
@@ -1790,15 +1823,16 @@ async function fulfillmentPage(url:URL,session:Session){
     RETURNING:["RETURNED"]
   };
   const cards=rows.length?rows.map((r:any)=>{
-    const targets=(next[String(r.status)]||[]).filter(x=>!r.cancellation_review_active&&(x!=="CANCELLED"||!r.cancellation_requires_review)
+    const targets=(next[String(r.status)]||[]).filter(x=>!r.cancellation_review_active&&!r.address_review_active&&(x!=="CANCELLED"||!r.cancellation_requires_review)
       &&(r.type!=="STORE_PICKUP"||(x!=="DISPATCHED"&&(x!=="DELIVERED"||r.pickup_payment_confirmed===true))));
     const form=r.managed_phone_pickup?'<p><a href="/orders/phone/receipt/'+Number(r.order_id)+'">Gestionar retiro telefónico</a></p>':targets.length?'<form method="post" action="/fulfillment/'+Number(r.id)+'/status" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><label>Nuevo estado<select name="status">'+targets.map(x=>'<option>'+esc(x)+'</option>').join("")+'</select></label><label>Motivo<input name="reason" maxlength="300"></label><button>Actualizar</button></form>':"";
     const cancellationHelp=r.cancellation_requires_review&&!r.managed_phone_pickup&&["PENDING","PREPARING","READY"].includes(r.status)?'<p>Cancelación con gestión de pago: requiere revisión financiera. No implica un reembolso.</p>':"";
+    const addressHold=r.address_review_active?'<p><strong>Corrección de dirección activa.</strong> Preparación y despacho en pausa.</p>':"";
     const hold=r.cancellation_review_active?'<p><strong>Revisión de cancelación activa.</strong> Preparación y entrega en pausa.</p>'+cancelReviewLink(session):"";
     const paymentHelp=!r.cancellation_review_active&&r.type==="STORE_PICKUP"&&r.status==="READY"&&!r.managed_phone_pickup&&r.pickup_payment_confirmed!==true?'<p>Retiro pendiente de pago confirmado. Solicita la verificación al responsable de caja; no entregues todavía.</p>'+webCashLink(session):"";
-    return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+cancellationHelp+hold+paymentHelp+'</article>';
+    return '<article id="fulfillment-'+Number(r.id)+'" class="item"><div class="item-head"><div><h3>'+esc(r.order_number)+'</h3><div class="meta">'+esc(r.type)+' · '+esc(r.department||"")+' · '+esc(r.municipality||"")+' · '+esc(r.provider||"Sin proveedor")+'</div></div><span class="pill">'+esc(r.status)+'</span></div>'+form+cancellationHelp+hold+addressHold+paymentHelp+'</article>';
   }).join(""):'<div class="panel empty">Todavía no hay entregas.</div>';
-  return shell('<div class="eyebrow">Entregas</div><h1>Preparación y despacho</h1>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
+  return shell('<div class="eyebrow">Entregas</div><h1>Preparación y despacho</h1><p><a href="/address-reviews">Revisar correcciones de dirección</a></p>'+opsNotice(url)+'<section class="queue">'+cards+'</section>',session);
 }
 
 async function returnsPage(url:URL,session:Session){
@@ -2877,10 +2911,18 @@ Bun.serve({
     }
 
     if(url.pathname==="/recover-password"||url.pathname==="/recover-password.js"){
-      const origin = Bun.env.STAFF_RECOVERY_ORIGIN;
-      if(Bun.env.STAFF_RECOVERY_ENABLED!=="true"||!origin) return json({error:"not_found"},404);
+      const origin = recoveryOrigin();
+      if(!origin) return json({error:"not_found"},404);
       if(req.method==="GET"){
-        if(url.pathname==="/recover-password") return html(recoveryPage(css));
+        if(url.pathname==="/recover-password") {
+          // The API can be on an older version, disabled, or unavailable.
+          // No form or positive marker until both sides are prepared.
+          const readiness = await api("/v1/auth/recovery-ready",{signal:AbortSignal.timeout(3000)});
+          if(readiness.response?.status!==200 || readiness.body?.recoveryReady!==true) {
+            return html(recoveryUnavailablePage(css),503);
+          }
+          return html(recoveryPage(css),200,{"x-mr-staff-recovery-origin":origin});
+        }
         return new Response(recoveryScript,{headers:securityHeaders({
           "content-type":"text/javascript; charset=utf-8","cache-control":"no-store"
         })});
@@ -2897,7 +2939,7 @@ Bun.serve({
       const result=await api("/v1/auth/recover-password",{method:"POST",body:{
         token:body?.token,password:body?.password
       }});
-      if(result.response?.ok)return json({ok:true});
+      if(result.response?.status===200 && result.body?.ok===true)return json({ok:true});
       const status=result.response?.status===400?400:result.response?.status===429?429:503;
       return json({error:"recovery_unavailable"},status);
     }
@@ -3173,6 +3215,14 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       if(result.response?.ok)return redirect("/payments/web-pickup/"+id);
       const msg:Record<string,string>={amount_mismatch:"El importe no coincide con el pedido. No se registró efectivo.",receipt_reference_conflict:"La referencia corresponde a otra constancia. Revisa el recibo.",payment_evidence_conflict:"Ya existe una constancia con datos distintos. Consulta el pedido.",action_not_available:"El pedido requiere revisión antes de registrar efectivo."};
       return html(shell('<h1>Registro de efectivo</h1><p>'+esc(msg[result.body?.error]||"No se confirmó el resultado. Consulta el pedido antes de reintentar.")+'</p><a href="/payments/web-pickup/'+id+'">Consultar pedido</a>',session),result.response?.status||503);
+    }
+    if(url.pathname==="/address-reviews"&&req.method==="GET")return addressReviewsPage(url,session);
+    const addressReviewMatch=url.pathname.match(/^\/address-reviews\/(\d+)\/(review|reject)$/);
+    if(addressReviewMatch&&req.method==="POST"){
+      const fd=await req.formData();if(!requireFormCsrf(fd,session)||fd.get("confirmed")!=="yes")return html("Solicitud inválida",403);
+      const id=Number(addressReviewMatch[1]),loc=Number(fd.get("locationId")),action=addressReviewMatch[2];
+      const r=await api("/v1/internal/address-reviews/"+id+"/"+action,{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,body:{confirmed:true,...(action==="reject"?{originalDestinationVerified:true}:{})}});
+      return redirect("/address-reviews?locationId="+loc+"&n="+(r.response?.ok?"action":"error"));
     }
     if(url.pathname==="/fulfillment"&&req.method==="GET")return html(await fulfillmentPage(url,session));
     if(url.pathname==="/returns"&&req.method==="GET")return html(await returnsPage(url,session));

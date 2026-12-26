@@ -65,6 +65,11 @@ try {
   assert.equal(await issue(), true);
   const sheet = await fetch(new URL("/recover-password", panel));
   assert.equal(sheet.status, 200);
+  assert.equal(sheet.headers.get("x-mr-staff-recovery-origin"), panel.origin);
+  const capability = await fetch(new URL("/v1/auth/recovery-ready",api));
+  assert.equal(capability.status,200);
+  assert.deepEqual(await capability.json(),{recoveryReady:true});
+  assert.match(await (await fetch(new URL("/login", panel))).text(),/responsable autorizado/);
   assert.equal(sheet.headers.get("cache-control"), "no-store");
   assert.equal(sheet.headers.get("referrer-policy"), "no-referrer");
   assert.match(await sheet.text(), /Elige una contraseña nueva/);

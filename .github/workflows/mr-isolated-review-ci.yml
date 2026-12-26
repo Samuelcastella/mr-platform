@@ -94,6 +94,11 @@ jobs:
         env:
           PGDATABASE: mr_cancel_review_demo
           MR_QA_BROWSER: webkit
+          # Combined P1 regression, these flags exist only in this DEMO process.
+          STAFF_RECOVERY_ENABLED: 'true'
+          ENABLE_WEB_ADDRESS_REVIEW: 'true'
+          ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
+          WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
         run: bun --no-env-file run scripts/qa/cancellation-review-local.ts
       - name: Reviewed unpaid WEB pickup resolution, cash ledger and client mobile readback
         env:
@@ -113,9 +118,28 @@ jobs:
       - name: Location-opt-in unpaid ready pickup hold, expiration and cash races (DEMO only)
         env:
           PGDATABASE: mr_pickup_hold_demo
+          STAFF_RECOVERY_ENABLED: 'true'
+          ENABLE_WEB_ADDRESS_REVIEW: 'true'
           ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
           WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
+          MR_QA_BROWSER: webkit
         run: bun --no-env-file run scripts/qa/pickup-hold-local.ts
+      - name: Customer destination correction request, scope, race, and mobile route (DEMO only)
+        env:
+          PGDATABASE: mr_address_review_demo
+          MR_QA_BROWSER: webkit
+          STAFF_RECOVERY_ENABLED: 'true'
+          ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
+          WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
+        run: bun --no-env-file run scripts/qa/address-review-local.ts
+      - name: Destination correction feature disabled; legacy operations remain available (DEMO only)
+        env:
+          PGDATABASE: mr_address_review_off_demo
+          MR_ADDRESS_REVIEW_OFF: '1'
+          STAFF_RECOVERY_ENABLED: 'true'
+          ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
+          WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
+        run: bun --no-env-file run scripts/qa/address-review-local.ts
       - name: Paid order and partial-return upgrade, old UI compatibility and forward recovery
         env:
           PGDATABASE: mr_paid_upgrade_demo

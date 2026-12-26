@@ -1,0 +1,19 @@
+# M01 — Edición móvil sin recortes por teclado
+
+Feedback real del propietario en iPhone, diciembre 2026: al tocar la cantidad, Safari amplía la página; con teclado visible, encabezado fijo superior y barra inferior negra ocupan casi todo el espacio, dificultando desplazarse. No se afirma haber medido el teclado físico en WebKit de escritorio.
+
+- Base anterior `cf197480`: `.intent-form label` tipografía 12px y inputs con `font:inherit`. #185 elevó cantidad a 16px, pero nombre/contacto/destino todavía heredaban 12px; `header` sticky en todo momento, `.mobile-nav` fija en viewport móvil. La meta viewport permite zoom; no debe restringirse `maximum-scale`/`user-scalable`.
+- Requisito: todos los controles de entrada/editables del contenido móvil (cantidad, nombre, contacto, select, textarea, destino, campos de checkout) tienen tipografía de al menos 16px y foco visible. No alterar validación, datos, rutas, fotos ni formularios.
+- Al enfocar texto/número en contenido móvil, el encabezado sale de posición sticky y se desplaza naturalmente (no se elimina su acceso); barra inferior se oculta solo durante edición que puede verse obstruida por teclado. Al cerrar teclado (visualViewport recupera altura después de reducción), perder foco o cambiar ruta, restaurar la navegación habitual. En ausencia de visualViewport, foco/blur es el fallback. No forzar zoom ni interceptar desplazamiento/touch; el foco se acerca a la zona visible al reducir viewport, sin impedir scroll manual. No impedir acceso a acciones y enlaces de la página. Desktop sin cambio.
+- Aceptación: Chromium y WebKit con viewport táctil 320/390, reducción/restauración simulada manteniendo foco, scroll manual con teclado simulado, restauración por blur/ruta, fuentes >=16px, zoom permitido, datos de cantidad intactos y cero POST de comercio/solicitudes durante el ensayo. Confirmación de teclado Safari iPhone físico pendiente del propietario.
+
+## Reproducción local previa al ajuste
+La prueba nueva Chromium móvil del candidato reconciliado falló antes del cambio con `iOS minimum [name=name]`: los controles no alcanzaban 16px. El selector de cantidad ya cumplía 16px en #185, pero no el resto. El comportamiento del teclado físico y el zoom autónomo de Safari se validará por el propietario después de publicación; simulación de reducción de viewport no equivale a teclado real.
+
+## Resultado del candidato corregido
+Chromium y WebKit táctil headless 320/390 PASS: control editable y select >=16px; meta viewport no restringe pellizco; encabezado deja de ser sticky y navega con el documento, barra inferior se retira; foco visible y scroll manual con reducción 720→360 y 844→420; restauración con viewport completo sin blur, después de blur y al cambiar de ruta. Cantidad exacta conservada; cero POST de consultas/órdenes. Regresión destino/modalidad y #173 continúa en la misma batería; teclado físico Safari pendiente. Prueba `scripts/qa/mobile-form-keyboard-browser.cjs` ejecutada desde fixture de destino con ambos motores en CI, no usa servicios reales.
+
+## Interacción al perder foco
+La batería conjunta detectó que restaurar las barras inmediatamente al perder foco entre pointerdown y click desplazaba el objetivo: el checkbox de consentimiento no marcaba en una ejecución Chromium. La restauración ahora espera a concluir interacción (ventana breve de 220ms, sin cancelar eventos ni bloquear puntero/scroll); navegación de ruta limpia el estado inmediatamente. Nueva aserción: tocar consentimiento con campo de texto enfocado lo marca efectivamente, y vuelve la navegación.
+
+La regresión completa final volvió a pasar cantidad y checkbox en Chromium, destino y teclado en Chromium/WebKit, además de los pasos logísticos y recuperación. El simulador VM de `npm test` inicialmente no representaba `matchMedia`/eventos/raíz del navegador; se ampliaron únicamente los stubs de escritorio, sin quitar aserciones, y el smoke/design completo volvió a aprobar.

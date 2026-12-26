@@ -1,3 +1,4 @@
+import {hasActiveAddressReview} from "./address-review";
 import {handlePaidCancellation,paidCancellationView,paidAuthorizationActive} from "./paid-cancellation";
 import {auditActor,permissionAllowed,readStaffSession,requireStaffPermission,writeAuditEvent} from "./auth";
 import {releaseReservations} from "./orders";
@@ -69,7 +70,7 @@ const eligible=(o:any)=>Boolean(o&&o.channel==="WEB"&&["CONFIRMED","PROCESSING",
 async function latest(db:DB,id:number){
  return (await db`SELECT * FROM cancellation_reviews WHERE order_id=${id} ORDER BY id DESC LIMIT 1`)[0];
 }
-const customerView=async(db:DB,o:any,r:any)=>{const authorized=r?await paidAuthorizationActive(db,Number(r.id)):false;return {review:map(r),cashResolutionAuthorized:authorized,canRequest:!['RESOLVED_UNPAID','RESOLVED_CASH'].includes(r?.status)&&eligible(o)&&!active(r),canWithdraw:!authorized&&active(r)&&eligible(o),orderStatus:['RESOLVED_UNPAID','RESOLVED_CASH'].includes(r?.status)?'CANCELLED':o.status}};
+const customerView=async(db:DB,o:any,r:any)=>{const authorized=r?await paidAuthorizationActive(db,Number(r.id)):false;return {review:map(r),cashResolutionAuthorized:authorized,canRequest:!['RESOLVED_UNPAID','RESOLVED_CASH'].includes(r?.status)&&eligible(o)&&!active(r)&&!await hasActiveAddressReview(db,Number(o.id)),addressReviewActive:await hasActiveAddressReview(db,Number(o.id)),canWithdraw:!authorized&&active(r)&&eligible(o),orderStatus:['RESOLVED_UNPAID','RESOLVED_CASH'].includes(r?.status)?'CANCELLED':o.status}};
 // The narrower unpaid path is deliberately not a refund or financial policy.
 // Payment and delivery evidence must be completely absent. Reservation lines
 // must agree in both directions; a missing/extra line causes manual review.
@@ -193,7 +194,7 @@ export async function handleCancellationReview(req:Request,url:URL,db:DB){
     if(alias.attempt_reason!==b.reasonCode)return {error:"idempotency_conflict",status:409};
     return alias.accepted?{ok:true,created:false,o,r:alias}:{error:"review_already_open",status:409};
    }
-   if(!eligible(o))return {error:"review_not_available",status:409};
+   if(!eligible(o)||await hasActiveAddressReview(tx,id))return {error:"review_not_available",status:409};
    const current=await latest(tx,id);
    if(active(current)){
     const accepted=current.reason_code===b.reasonCode;

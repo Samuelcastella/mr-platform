@@ -1,3 +1,4 @@
+import {hasActiveAddressReview} from "./address-review";
 import {expirePickupHold, pickupHoldView,sweepPickupHolds} from "./pickup-holds";
 import { hasActiveCancellationReview } from "./cancellation-review";
 import { parseReservationLocation, resolveReservationLocation } from "./reservation-location";
@@ -110,6 +111,8 @@ function mapOrder(row: any, items: any[] = [], reservations: any[] = []) {
     },
     cancellationReason: row.cancellation_reason || null,
     cancellationReviewStatus:row.cancellation_review_status||null,
+    addressReviewStatus:row.address_review_status||null,
+    addressReviewEnabled:Bun.env.ENABLE_WEB_ADDRESS_REVIEW==="true",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     items: items.map((item: any) => ({
@@ -143,7 +146,8 @@ async function loadOrder(db: DB, id: number) {
            location_id, customer_name, customer_phone, cancellation_reason, created_at, updated_at,
            (SELECT l.name FROM locations l WHERE l.id=orders.location_id AND l.type='store'
               AND EXISTS (SELECT 1 FROM fulfillments f WHERE f.order_id=orders.id AND f.type='STORE_PICKUP')) AS pickup_location_name,
-           (SELECT status FROM cancellation_reviews r WHERE r.order_id=orders.id ORDER BY id DESC LIMIT 1) AS cancellation_review_status
+           (SELECT status FROM cancellation_reviews r WHERE r.order_id=orders.id ORDER BY id DESC LIMIT 1) AS cancellation_review_status,
+           (SELECT status FROM address_reviews r WHERE r.order_id=orders.id ORDER BY version DESC LIMIT 1) AS address_review_status
     FROM orders
     WHERE id = ${id}
     LIMIT 1`;
@@ -287,6 +291,8 @@ export async function transitionOrderInTx(tx: DB, orderId: number, target: strin
     if (target === "CANCELLED" && managed.status !== "CANCELLED") return {error:"managed_phone_pickup",status:409};
     if (!["PROCESSING","READY","COMPLETED","CANCELLED"].includes(target)) return {error:"managed_phone_pickup",status:409};
   }
+
+  if(await hasActiveAddressReview(tx,orderId))return {error:"address_review_active",status:409};
 
   // Both customer review creation and physical handoff lock Order first.
   if(["PROCESSING","READY","SHIPPED","COMPLETED","DELIVERED"].includes(target)&&await hasActiveCancellationReview(tx,orderId))

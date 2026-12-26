@@ -39,10 +39,25 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install Chromium
+      - name: Install Chromium and WebKit (mobile keyboard regression)
         run: |
           npm install --prefix /tmp/mr-more-qa --no-audit --no-fund --no-save playwright@1.62.1
-          /tmp/mr-more-qa/node_modules/.bin/playwright install --with-deps chromium
+          /tmp/mr-more-qa/node_modules/.bin/playwright install --with-deps chromium webkit
           echo 'NODE_PATH=/tmp/mr-more-qa/node_modules' >> "$GITHUB_ENV"
       - name: Verify more units inquiry on actual storefront and Control Center
+        env:
+          # Other P1 capabilities enabled solely in these isolated fixtures.
+          STAFF_RECOVERY_ENABLED: 'true'
+          ENABLE_WEB_ADDRESS_REVIEW: 'true'
+          ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
+          WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
         run: bun --no-env-file run scripts/qa/more-units-local.ts
+      - name: Verify destination and mobile keyboard (separate disposable DB, no commerce writes)
+        env:
+          PGDATABASE: mr_destination_intent_demo
+          MR_KEYBOARD_BROWSERS: chromium,webkit
+          STAFF_RECOVERY_ENABLED: 'true'
+          ENABLE_WEB_ADDRESS_REVIEW: 'true'
+          ENABLE_WEB_PICKUP_HOLD_EXPIRY: 'true'
+          WEB_PICKUP_HOLD_MINUTES_BY_LOCATION: '{"1":60}'
+        run: bun --no-env-file run scripts/qa/destination-intent-local.ts

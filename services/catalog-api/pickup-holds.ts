@@ -15,6 +15,19 @@ function policy():Map<number,number>{
  }catch{return new Map()}
 }
 export const pickupHoldPolicyActive=()=>policy().size>0;
+export const pickupHoldPolicyForLocation=(locationId:number|null)=>{
+ const durationMinutes=locationId===null?undefined:policy().get(locationId);
+ return durationMinutes?{version:1,locationId,durationMinutes}:null;
+};
+export function normalizePickupHoldConsent(v:any){
+ if(v===undefined)return undefined;
+ if(!v||typeof v!=="object"||Array.isArray(v)||v.accepted!==true||v.version!==1||!Number.isSafeInteger(v.locationId)||v.locationId<1||!Number.isSafeInteger(v.durationMinutes)||v.durationMinutes<1||v.durationMinutes>525600)return null;
+ return {version:1,locationId:v.locationId,durationMinutes:v.durationMinutes,accepted:true};
+}
+async function hasPickupHoldConsent(db:DB,checkoutId:number,locationId:number,durationMinutes:number){
+ const [r]=await db`SELECT metadata @> jsonb_build_object('pickupHoldConsent',jsonb_build_object('version',1,'locationId',${locationId}::bigint,'durationMinutes',${durationMinutes}::integer,'accepted',TRUE)) AS accepted FROM checkout_sessions WHERE id=${checkoutId}`;
+ return r?.accepted===true;
+}
 export async function ensurePickupHoldSchema(db:DB){
  await db`CREATE TABLE IF NOT EXISTS web_pickup_holds(
    order_id BIGINT PRIMARY KEY REFERENCES orders(id) ON DELETE RESTRICT,
@@ -43,7 +56,7 @@ export async function startPickupHoldInTx(tx:DB,orderId:number){
  if(!duration)return;
  await lockInventory(tx,orderId);
  const s=await unpaidSnapshot(tx,orderId);
- if(!s?.eligible||s.order_status!=="READY"||s.fulfillment_status!=="READY")return;
+ if(!s?.eligible||s.order_status!=="READY"||s.fulfillment_status!=="READY"||!await hasPickupHoldConsent(tx,Number(s.checkout_id),Number(o.location_id),duration))return;
  const [created]=await tx`INSERT INTO web_pickup_holds(order_id,location_id,fulfillment_id,payment_id,duration_minutes,ready_at,deadline_at)
    SELECT ${orderId},${o.location_id},${s.fulfillment_id},${s.payment_id},${duration},t,t+${duration}::integer*interval '1 minute'
    FROM (SELECT clock_timestamp() AS t) clock ON CONFLICT(order_id) DO NOTHING RETURNING deadline_at`;
@@ -55,6 +68,8 @@ export async function expirePickupHoldInTx(tx:DB,orderId:number):Promise<"not_du
  const [h]=await tx`SELECT h.*,o.status AS order_status, p.status AS payment_status, h.deadline_at<=clock_timestamp() AS due
  FROM web_pickup_holds h JOIN orders o ON o.id=h.order_id JOIN payments p ON p.id=h.payment_id WHERE h.order_id=${orderId}`;
  if(!h||!policy().has(Number(h.location_id))||h.expired_at||h.order_status!=="READY"||h.payment_status!=="PENDING"||!h.due)return "not_due";
+ const [checkout]=await tx`SELECT checkout_session_id FROM payments WHERE id=${h.payment_id}`;
+ if(!checkout||!await hasPickupHoldConsent(tx,Number(checkout.checkout_session_id),Number(h.location_id),Number(h.duration_minutes)))return "not_due";
  if(await hasActiveCancellationReview(tx,orderId))return "blocked";
  await lockInventory(tx,orderId);
  const s=await unpaidSnapshot(tx,orderId);
@@ -101,7 +116,8 @@ export async function pickupHoldView(db:DB,orderId:number){
   EXISTS(SELECT 1 FROM cancellation_reviews r WHERE r.order_id=o.id AND r.status IN ('REQUESTED','REVIEWING')) AS review
   FROM web_pickup_holds h JOIN orders o ON o.id=h.order_id JOIN payments p ON p.id=h.payment_id WHERE h.order_id=${orderId}`;
  if(!h)return null;
- const expiryEnabled=policy().has(Number(h.location_id));
+ const [checkout]=await db`SELECT checkout_session_id FROM payments WHERE id=${h.payment_id}`;
+ const expiryEnabled=policy().has(Number(h.location_id))&&!!checkout&&await hasPickupHoldConsent(db,Number(checkout.checkout_session_id),Number(h.location_id),Number(h.duration_minutes));
  const state=h.expired_at?"EXPIRED":h.order_status!=="READY"?"INACTIVE":h.payment_status==="PAID"?"PAID":h.review?"REVIEW":
    h.payment_status!=="PENDING"?"REVIEW":!expiryEnabled?"PAUSED":h.due?"DUE":"HOLD";
  return {readyAt:h.ready_at,deadlineAt:h.deadline_at,durationMinutes:Number(h.duration_minutes),state,expiryEnabled};

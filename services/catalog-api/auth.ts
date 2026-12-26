@@ -77,6 +77,7 @@ const PERMISSIONS: Record<string, string> = {
   "payments.confirm_manual": "Confirm manual/offline payments",
   "payments.refund": "Issue refunds",
   "fulfillment.read": "Read fulfillment",
+  "fulfillment.address_review": "Review customer destination correction requests",
   "fulfillment.prepare": "Prepare fulfillment",
   "fulfillment.dispatch": "Dispatch fulfillment",
   "fulfillment.deliver": "Confirm delivery",
@@ -885,6 +886,16 @@ async function logout(req: Request, db: DB) {
 }
 
 export async function handleAuth(req: Request, url: URL, db: DB) {
+  if (url.pathname === "/v1/auth/recovery-ready" && req.method === "GET") {
+    if (Bun.env.STAFF_RECOVERY_ENABLED !== "true") return json({ error: "not_found" }, 404);
+    try {
+      // Verify relation access without selecting customer or staff records.
+      await db`SELECT 1 FROM staff_password_recovery LIMIT 0`;
+      return json({ recoveryReady: true });
+    } catch {
+      return json({ error: "recovery_unavailable" }, 503);
+    }
+  }
   if (url.pathname === "/v1/auth/recover-password" && req.method === "POST") {
     if (Bun.env.STAFF_RECOVERY_ENABLED !== "true") return json({ error: "not_found" }, 404);
     const size = Number(req.headers.get("content-length"));

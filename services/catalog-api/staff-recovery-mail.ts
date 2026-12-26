@@ -37,3 +37,24 @@ export function gmailRecoveryDelivery(sender: string, accessToken: string, reque
     if (!ok) throw new Error("delivery_failed");
   };
 }
+
+/** Check only the public panel, never send account data or mail credentials. */
+export async function assertRecoveryPanelReady(origin: string, request: typeof fetch = fetch) {
+  let base: URL;
+  try { base = new URL(origin); } catch { throw new Error("invalid_recovery_origin"); }
+  if (base.protocol !== "https:" || base.origin !== origin || base.username || base.password) {
+    throw new Error("invalid_recovery_origin");
+  }
+  try {
+    const response = await request(base.origin + "/recover-password", {
+      method: "GET", redirect: "error", credentials: "omit", cache: "no-store",
+      signal: AbortSignal.timeout(5000)
+    });
+    const ready = response.status === 200 &&
+      response.headers.get("x-mr-staff-recovery-origin") === base.origin;
+    await response.body?.cancel();
+    if (!ready) throw new Error("recovery_panel_unavailable");
+  } catch {
+    throw new Error("recovery_panel_unavailable");
+  }
+}

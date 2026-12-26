@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { gmailRecoveryDelivery, recoveryMailSubject } from "../staff-recovery-mail";
+import { gmailRecoveryDelivery, recoveryMailSubject, assertRecoveryPanelReady } from "../staff-recovery-mail";
 
 const from = "sender@example.test", to = "staff@example.test";
 const dummyAuth = "fictitious_NotARealCredential123";
@@ -40,4 +40,34 @@ test("Gmail rejects injected headers, does not follow redirects and hides provid
   expect(invoked).toBe(0);
   await expect(deliver(to, dummyLink)).rejects.toThrow("delivery_failed");
   expect(invoked).toBe(1);
+});
+
+const panelOrigin = "https://panel.example.test";
+test("issuer preflight confirms exact configured HTTPS origin before issuing", async () => {
+  let calls = 0;
+  const fake = (async (url: string, init: RequestInit) => {
+    calls++;
+    expect(url).toBe(panelOrigin + "/recover-password");
+    expect(init.method).toBe("GET");
+    expect(init.redirect).toBe("error");
+    expect(init.credentials).toBe("omit");
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).has("authorization")).toBe(false);
+    return new Response(null,{ status: 200, headers: {"x-mr-staff-recovery-origin":panelOrigin} });
+  }) as typeof fetch;
+  await assertRecoveryPanelReady(panelOrigin, fake);
+  expect(calls).toBe(1);
+  for (const invalid of ["http://panel.example.test", panelOrigin + "/", panelOrigin + "?q=1", panelOrigin + "#secret", "https://operator@panel.example.test"]) {
+    await expect(assertRecoveryPanelReady(invalid, fake)).rejects.toThrow("invalid_recovery_origin");
+  }
+  expect(calls).toBe(1);
+});
+
+test("issuer preflight fails closed if panel/API is unavailable or marker differs", async () => {
+  for (const [status,marker] of [[404,panelOrigin],[503,panelOrigin],[302,panelOrigin],[200,null],[200,"https://other.example.test"]] as const) {
+    const fake = (async () => new Response(null,{status,headers:marker ? {"x-mr-staff-recovery-origin":marker}: {}})) as typeof fetch;
+    await expect(assertRecoveryPanelReady(panelOrigin,fake)).rejects.toThrow("recovery_panel_unavailable");
+  }
+  const fake = (async () => {throw new Error("private-provider-response");}) as typeof fetch;
+  await expect(assertRecoveryPanelReady(panelOrigin,fake)).rejects.toThrow("recovery_panel_unavailable");
 });

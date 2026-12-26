@@ -15,6 +15,10 @@ const nav = ['#/', '#/catalog', '#/brand'].map(href => ({
   setAttribute(key, value) { this.attrs[key] = value; }, removeAttribute(key) { delete this.attrs[key]; },
 }));
 const document = {
+  // This VM suite models the desktop (no mobile keyboard); actual mobile
+  // chrome lifecycle is tested in Chromium and WebKit by the browser fixture.
+  documentElement: { clientWidth: 1280, classList: { add() {}, remove() {}, contains() { return false; } } },
+  activeElement: null, addEventListener() {},
   querySelector(selector) { return selector === '#searchInput' ? input : null; },
   querySelectorAll(selector) { return selector === 'nav a' ? nav : []; },
   getElementById(id) { return id === 'status' ? statusNode : null; },
@@ -22,7 +26,7 @@ const document = {
 const context = vm.createContext({
   console, URL, Intl, TextEncoder, document, app, location: { hash: '#/catalog', origin: 'https://example.com' },
   sessionStorage: storage(), localStorage: storage(),
-  window: { scrollTo() {}, setTimeout() {} },
+  window: { innerHeight: 900, matchMedia() { return { matches: false }; }, addEventListener() {}, scrollTo() {}, setTimeout() {} },
   setTimeout() {}, clearTimeout() {}, addEventListener() {}, removeEventListener() {},
   fetch: async () => ({ ok: false }), crypto: require('node:crypto').webcrypto,
 });
@@ -216,6 +220,18 @@ const run = code => vm.runInContext(code, context);
   assert.match(run('reviewView()'), /Total a confirmar/);
 
   // Acknowledgement and destination edit are a pre-order safety gate.
+  run("catalogPickupHoldPolicy=validatePickupHoldPolicy({version:1,locationId:1,durationMinutes:60},1)");
+  assert.match(run('reviewView()'), /60 minutos transcurridos/);
+  assert.match(run('reviewView()'), /acepto el plazo de retiro sin pago indicado/);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(checkoutPayload(checkoutDraft(),{id:1,token:"t"}).pickupHoldConsent)')),{version:1,locationId:1,durationMinutes:60,accepted:true});
+  assert.equal(run('pickupHoldTerms({fulfillmentType:"STORE_PICKUP",payment:"BANK_TRANSFER"})'),null);
+  assert.equal(run('pickupHoldTerms({fulfillmentType:"LOCAL_DELIVERY",payment:"CASH"})'),null);
+  for (const p of [{version:1,locationId:2,durationMinutes:60},{version:1,locationId:1,durationMinutes:"60"},{version:1,locationId:1,durationMinutes:"<img src=x>"},{version:2,locationId:1,durationMinutes:60}]) {
+    assert.equal(run('validatePickupHoldPolicy('+JSON.stringify(p)+',1)'),null);
+  }
+  run("catalogPickupHoldPolicy=null");
+  assert.doesNotMatch(run('reviewView()'), /Plazo de retiro sin pago/);
+  assert.equal(run('checkoutPayload(checkoutDraft(),{id:1,token:"t"}).pickupHoldConsent'),undefined);
   assert.match(run('reviewView()'), /No se enviará a domicilio/);
   assert.match(run('reviewView()'), /id="deliveryReviewConfirm"/);
   assert.match(run('reviewView()'), /Editar datos y entrega/);

@@ -52,3 +52,13 @@ export function recoveryPage(css: string) {
   <label>Confirma la contraseña<input type="password" name="confirmPassword" autocomplete="new-password" required minlength="12" maxlength="256"></label>
   <button>Guardar contraseña</button></form><p><a href="/login">Volver al acceso</a></p></main></body></html>`;
 }
+
+export function recoveryUnavailablePage(css: string) {
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Recuperación no disponible · MR עדולם</title><style>${css}</style></head><body>
+  <main class="login"><div class="eyebrow">Acceso privado</div><h1>Recuperación no disponible</h1>
+  <p role="status">La recuperación de contraseña no está disponible en este momento.
+  Intenta abrir el enlace desde tu correo más tarde o solicita ayuda al responsable autorizado. No compartas tu contraseña ni códigos.</p>
+  <p><a href="/login">Volver al acceso</a></p></main></body></html>`;
+}
