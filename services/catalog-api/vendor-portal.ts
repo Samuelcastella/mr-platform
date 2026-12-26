@@ -102,7 +102,7 @@ async function readVendorSession(req: Request, db: DB): Promise<VendorSession | 
     SELECT
       s.id AS session_id, s.vendor_user_id, s.csrf_hash, s.status AS session_status,
       s.expires_at, u.supplier_id, u.email_normalized, u.display_name,
-      u.status AS user_status, sp.name AS supplier_name
+      u.status AS user_status, sp.name AS supplier_name, sp.active AS supplier_active
     FROM vendor_sessions s
     JOIN vendor_users u ON u.id = s.vendor_user_id
     JOIN suppliers sp ON sp.id = u.supplier_id
@@ -111,7 +111,7 @@ async function readVendorSession(req: Request, db: DB): Promise<VendorSession | 
   if (!rows.length) return null;
 
   const row = rows[0];
-  if (row.session_status !== "ACTIVE" || row.user_status !== "ACTIVE") return null;
+  if (row.session_status !== "ACTIVE" || row.user_status !== "ACTIVE" || row.supplier_active !== true) return null;
   if (new Date(row.expires_at).getTime() <= Date.now()) {
     await db`UPDATE vendor_sessions SET status='EXPIRED' WHERE id=${Number(row.session_id)}`;
     return null;
@@ -140,6 +140,13 @@ async function requireVendor(req: Request, db: DB, mutation = false) {
     }
   }
   return { ok: true as const, actor };
+}
+
+// Recheck inside the write transaction. FOR SHARE conflicts with the staff
+// supplier UPDATE, so deactivation and new vendor writes have a defined order.
+async function lockSupplier(db: DB, supplierId: number) {
+  const rows = await db`SELECT id,name,active FROM suppliers WHERE id=${supplierId} FOR SHARE`;
+  return rows[0] || null;
 }
 
 async function vendorLocation(db: DB, supplierId: number) {
@@ -257,42 +264,36 @@ async function createInvitation(req: Request, db: DB) {
   if (!Number.isSafeInteger(supplierId) || supplierId < 1) return json({ error: "invalid_supplier" }, 400);
   if (email && !validEmail(email)) return json({ error: "invalid_email" }, 400);
 
-  const supplier = await db`SELECT id,name,active FROM suppliers WHERE id=${supplierId} LIMIT 1`;
-  if (!supplier.length) return json({ error: "supplier_not_found" }, 404);
-  if (!supplier[0].active) return json({ error: "supplier_inactive" }, 409);
-
   const token = randomToken(32);
-  const rows = await db`
-    INSERT INTO vendor_invitations(
-      supplier_id,email_normalized,token_hash,created_by_user_id,expires_at
-    )
-    VALUES(
-      ${supplierId},${email},${sha256(token)},
-      ${auth.actor.type === "USER" ? auth.actor.userId : null},
-      NOW() + (${expiresHours}::text || ' hours')::interval
-    )
-    RETURNING id,expires_at,created_at`;
-
-  await writeAuditEvent(db, {
-    ...auditActor(auth.actor),
-    action: "vendor.invitation_created",
-    resourceType: "Supplier",
-    resourceId: supplierId,
-    outcome: "SUCCESS",
-    metadata: { invitationId: Number(rows[0].id), email }
+  const result: any = await db.begin(async (tx: DB) => {
+    const supplier = await lockSupplier(tx, supplierId);
+    if (!supplier) return { error: "supplier_not_found", status: 404 };
+    if (!supplier.active) return { error: "supplier_inactive", status: 409 };
+    const rows = await tx`
+      INSERT INTO vendor_invitations(
+        supplier_id,email_normalized,token_hash,created_by_user_id,expires_at
+      )
+      VALUES(
+        ${supplierId},${email},${sha256(token)},
+        ${auth.actor.type === "USER" ? auth.actor.userId : null},
+        NOW() + (${expiresHours}::text || ' hours')::interval
+      )
+      RETURNING id,expires_at,created_at`;
+    await writeAuditEvent(tx, {
+      ...auditActor(auth.actor),
+      action: "vendor.invitation_created",
+      resourceType: "Supplier",
+      resourceId: supplierId,
+      outcome: "SUCCESS",
+      metadata: { invitationId: Number(rows[0].id), email }
+    });
+    return { invitation: {
+      id: Number(rows[0].id), supplierId, supplierName: supplier.name,
+      email, token, expiresAt: rows[0].expires_at, createdAt: rows[0].created_at
+    } };
   });
-
-  return json({
-    invitation: {
-      id: Number(rows[0].id),
-      supplierId,
-      supplierName: supplier[0].name,
-      email,
-      token,
-      expiresAt: rows[0].expires_at,
-      createdAt: rows[0].created_at
-    }
-  }, 201);
+  if (result.error) return json({ error: result.error }, result.status);
+  return json(result, 201);
 }
 
 async function inspectInvitation(req: Request, db: DB) {
@@ -301,7 +302,7 @@ async function inspectInvitation(req: Request, db: DB) {
   if (!token) return json({ error: "token_required" }, 400);
 
   const rows = await db`
-    SELECT i.id,i.supplier_id,i.email_normalized,i.expires_at,i.accepted_at,i.revoked_at,s.name AS supplier_name
+    SELECT i.id,i.supplier_id,i.email_normalized,i.expires_at,i.accepted_at,i.revoked_at,s.name AS supplier_name,s.active AS supplier_active
     FROM vendor_invitations i
     JOIN suppliers s ON s.id=i.supplier_id
     WHERE i.token_hash=${sha256(token)}
@@ -309,7 +310,7 @@ async function inspectInvitation(req: Request, db: DB) {
   if (!rows.length) return json({ error: "invalid_invitation" }, 404);
 
   const row = rows[0];
-  const valid = !row.accepted_at && !row.revoked_at && new Date(row.expires_at).getTime() > Date.now();
+  const valid = row.supplier_active === true && !row.accepted_at && !row.revoked_at && new Date(row.expires_at).getTime() > Date.now();
   return json({
     invitation: {
       id: Number(row.id),
@@ -348,6 +349,8 @@ async function acceptInvitation(req: Request, db: DB) {
     if (invite.accepted_at || invite.revoked_at || new Date(invite.expires_at).getTime() <= Date.now()) {
       return { error: "invitation_unavailable", status: 410 };
     }
+    const supplier = await lockSupplier(tx, Number(invite.supplier_id));
+    if (supplier?.active !== true) return { error: "invitation_unavailable", status: 410 };
     if (invite.email_normalized && invite.email_normalized !== email) {
       return { error: "email_mismatch", status: 403 };
     }
@@ -385,9 +388,9 @@ async function login(req: Request, db: DB) {
   const email = normalizeEmail(body?.email);
   const password = typeof body?.password === "string" ? body.password : "";
   const rows = await db`
-    SELECT id,supplier_id,email_normalized,display_name,password_hash,status
-    FROM vendor_users
-    WHERE email_normalized=${email}
+    SELECT u.id,u.supplier_id,u.email_normalized,u.display_name,u.password_hash,u.status
+    FROM vendor_users u JOIN suppliers s ON s.id=u.supplier_id
+    WHERE u.email_normalized=${email} AND s.active
     LIMIT 1`;
 
   if (!rows.length || rows[0].status !== "ACTIVE") return json({ error: "invalid_credentials" }, 401);
@@ -400,15 +403,20 @@ async function login(req: Request, db: DB) {
   const csrf = randomToken(24);
   const maxAge = SESSION_HOURS * 3600;
 
-  const sessions = await db`
-    INSERT INTO vendor_sessions(vendor_user_id,token_hash,csrf_hash,status,expires_at)
-    VALUES(
-      ${Number(rows[0].id)},${sha256(token)},${sha256(csrf)},'ACTIVE',
-      NOW() + (${SESSION_HOURS}::text || ' hours')::interval
-    )
-    RETURNING id,expires_at`;
-
-  await db`UPDATE vendor_users SET last_login_at=NOW(),updated_at=NOW() WHERE id=${Number(rows[0].id)}`;
+  const sessions = await db.begin(async (tx: DB) => {
+    const supplier = await lockSupplier(tx, Number(rows[0].supplier_id));
+    if (supplier?.active !== true) return null;
+    const created = await tx`
+      INSERT INTO vendor_sessions(vendor_user_id,token_hash,csrf_hash,status,expires_at)
+      VALUES(
+        ${Number(rows[0].id)},${sha256(token)},${sha256(csrf)},'ACTIVE',
+        NOW() + (${SESSION_HOURS}::text || ' hours')::interval
+      )
+      RETURNING id,expires_at`;
+    await tx`UPDATE vendor_users SET last_login_at=NOW(),updated_at=NOW() WHERE id=${Number(rows[0].id)}`;
+    return created;
+  });
+  if (!sessions) return json({ error: "invalid_credentials" }, 401);
 
   return json({
     user: {
@@ -515,7 +523,9 @@ async function createProduct(req: Request, db: DB) {
     slug = slug + "-" + crypto.randomUUID().slice(0,8);
   }
 
-  const result = await db.begin(async (tx: DB) => {
+  const result: any = await db.begin(async (tx: DB) => {
+    const supplier = await lockSupplier(tx, auth.actor.supplierId);
+    if (supplier?.active !== true) return { error: "unauthorized", status: 401 };
     const products = await tx`
       INSERT INTO products(
         name,slug,description,category,brand,status,
@@ -562,6 +572,7 @@ async function createProduct(req: Request, db: DB) {
     return { product, variant: variants[0], stock };
   });
 
+  if (result.error) return json({ error: result.error }, result.status);
   return json(result, 201);
 }
 
@@ -569,30 +580,35 @@ async function submitProduct(req: Request, db: DB, productId: number) {
   const auth = await requireVendor(req, db, true);
   if (!auth.ok) return auth.response;
 
-  const owned = await db`
-    SELECT id,review_status
-    FROM products
-    WHERE id=${productId} AND owner_supplier_id=${auth.actor.supplierId}
-    LIMIT 1`;
-  if (!owned.length) return json({ error: "not_found" }, 404);
-  if (!["DRAFT","REJECTED"].includes(owned[0].review_status)) {
-    return json({ error: "product_not_submittable" }, 409);
-  }
-
-  const readiness = await db`
-    SELECT
-      (SELECT COUNT(*)::int FROM product_variants WHERE product_id=${productId} AND active) AS variants,
-      (SELECT COUNT(*)::int FROM product_images WHERE product_id=${productId} AND active) AS images`;
-  if (Number(readiness[0]?.variants || 0) < 1) return json({ error: "variant_required" }, 409);
-  if (Number(readiness[0]?.images || 0) < 1) return json({ error: "image_required" }, 409);
-
-  const rows = await db`
-    UPDATE products
-    SET review_status='SUBMITTED',review_note=NULL,status='draft',updated_at=NOW()
-    WHERE id=${productId}
-      AND owner_supplier_id=${auth.actor.supplierId}
-    RETURNING id,name,review_status,status`;
-  return json({ product: rows[0] });
+  const result: any = await db.begin(async (tx: DB) => {
+    const supplier = await lockSupplier(tx, auth.actor.supplierId);
+    if (supplier?.active !== true) return { error: "unauthorized", status: 401 };
+    const owned = await tx`
+      SELECT id,review_status FROM products
+      WHERE id=${productId} AND owner_supplier_id=${auth.actor.supplierId}
+      FOR UPDATE`;
+    if (!owned.length) return { error: "not_found", status: 404 };
+    if (!["DRAFT","REJECTED"].includes(owned[0].review_status)) {
+      return { error: "product_not_submittable", status: 409 };
+    }
+    const readiness = await tx`
+      SELECT
+        (SELECT COUNT(*)::int FROM product_variants WHERE product_id=${productId} AND active) AS variants,
+        (SELECT COUNT(*)::int FROM product_images WHERE product_id=${productId} AND active) AS images`;
+    if (Number(readiness[0]?.variants || 0) < 1) return { error: "variant_required", status: 409 };
+    if (Number(readiness[0]?.images || 0) < 1) return { error: "image_required", status: 409 };
+    const rows = await tx`
+      UPDATE products
+      SET review_status='SUBMITTED',review_note=NULL,status='draft',updated_at=NOW()
+      WHERE id=${productId}
+        AND owner_supplier_id=${auth.actor.supplierId}
+        AND review_status IN ('DRAFT','REJECTED')
+      RETURNING id,name,review_status,status`;
+    if (!rows.length) return { error: "product_not_submittable", status: 409 };
+    return { product: rows[0] };
+  });
+  if (result.error) return json({ error: result.error }, result.status);
+  return json(result);
 }
 
 async function listVendorProductsForReview(req: Request, url: URL, db: DB) {
@@ -607,7 +623,7 @@ async function listVendorProductsForReview(req: Request, url: URL, db: DB) {
     SELECT
       p.id,p.name,p.slug,p.category,p.brand,p.status,p.review_status,p.review_note,
       p.commercial_model,p.default_condition,
-      p.owner_supplier_id,s.name AS supplier_name,p.created_at,p.updated_at,
+      p.owner_supplier_id,s.name AS supplier_name,s.active AS supplier_active,p.created_at,p.updated_at,
       COALESCE(
         (SELECT COUNT(*)::int FROM product_variants v WHERE v.product_id=p.id),
         0
@@ -644,6 +660,7 @@ async function listVendorProductsForReview(req: Request, url: URL, db: DB) {
       defaultCondition:row.default_condition||null,
       supplierId:Number(row.owner_supplier_id),
       supplierName:row.supplier_name,
+      supplierActive:row.supplier_active === true,
       variantCount:Number(row.variant_count),
       imageCount:Number(row.image_count),
       createdAt:row.created_at,
@@ -688,6 +705,18 @@ async function reviewProduct(req: Request, db: DB, productId: number) {
   const targetStatus = decision === "APPROVE" ? "active" : "draft";
 
   const result:any = await db.begin(async (tx: DB) => {
+    // Staff can reject a pending listing even if the supplier was disabled.
+    // Approval, however, must not publish a new listing after deactivation.
+    let approvalSupplierId: number | null = null;
+    if (decision === "APPROVE") {
+      const suppliers = await tx`
+        SELECT s.id,s.active FROM products p JOIN suppliers s ON s.id=p.owner_supplier_id
+        WHERE p.id=${productId} AND p.review_status='SUBMITTED'
+        FOR SHARE OF s`;
+      if (!suppliers.length) return { error: "product_not_reviewable", status: 409 };
+      if (suppliers[0].active !== true) return { error: "supplier_inactive", status: 409 };
+      approvalSupplierId = Number(suppliers[0].id);
+    }
     const rows = decision === "APPROVE"
       ? await tx`
           UPDATE products
@@ -698,7 +727,7 @@ async function reviewProduct(req: Request, db: DB, productId: number) {
               default_condition=${defaultCondition},
               updated_at=NOW()
           WHERE id=${productId}
-            AND owner_supplier_id IS NOT NULL
+            AND owner_supplier_id=${approvalSupplierId}
             AND review_status='SUBMITTED'
           RETURNING
             id,name,owner_supplier_id,status,review_status,review_note,

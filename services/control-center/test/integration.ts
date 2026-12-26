@@ -175,6 +175,22 @@ try {
     "Control Center establece sesión StaffUser y CSRF"
   );
 
+  // M11: actual StaffUser vendor review page and stale form on a disabled supplier.
+  const vendorDisabledId=Number((await db`INSERT INTO suppliers(name,country_code,active) VALUES('Proveedor inactivo DEMO CC','HN',FALSE) RETURNING id`)[0].id);
+  const reviewDisabledId=Number((await db`INSERT INTO products(name,slug,status,owner_supplier_id,review_status)
+    VALUES('Ficha inactiva DEMO CC',${"vendor-inactive-cc-"+crypto.randomUUID()},'draft',${vendorDisabledId},'SUBMITTED') RETURNING id`)[0].id);
+  const reviewActiveId=Number((await db`INSERT INTO products(name,slug,status,owner_supplier_id,review_status)
+    VALUES('Ficha activa DEMO CC',${"vendor-active-cc-"+crypto.randomUUID()},'draft',${purchaseSupplierId},'SUBMITTED') RETURNING id`)[0].id);
+  const reviewHtml=await (await fetch(centerBase+"/vendor-review",{headers:{cookie:cookies}})).text();
+  ok(reviewHtml.includes("Proveedor inactivo. No se puede publicar la ficha.")&&!reviewHtml.includes(`/vendor-review/${reviewDisabledId}/approve`)&&reviewHtml.includes(`/vendor-review/${reviewDisabledId}/reject`),"Control Center informa proveedor inactivo, bloquea aprobación y permite rechazo");
+  ok(reviewHtml.includes(`/vendor-review/${reviewActiveId}/approve`),"Control Center permite revisar proveedor activo");
+  const staleApproval=await fetch(centerBase+`/vendor-review/${reviewDisabledId}/approve`,{method:"POST",redirect:"manual",headers:{cookie:cookies},body:new URLSearchParams({csrf,commercialModel:"curated",defaultCondition:"new"})});
+  ok(staleApproval.status===303&&staleApproval.headers.get("location")?.includes("n=supplier_inactive"),"formulario anterior no publica proveedor ahora inactivo y muestra motivo");
+  const blockedReview=await db`SELECT status,review_status FROM products WHERE id=${reviewDisabledId}`;
+  ok(blockedReview[0]?.status==="draft"&&blockedReview[0]?.review_status==="SUBMITTED","intento desde Control Center conserva ficha pendiente");
+  await db`DELETE FROM products WHERE id IN (${reviewDisabledId},${reviewActiveId})`;
+  await db`DELETE FROM suppliers WHERE id=${vendorDisabledId}`;
+
   // M12 physical count: actual staff/BFF form, without granting global catalog/procurement.
   const countVariantId=Number((await db`INSERT INTO product_variants(product_id,sku,size,color,cost,price,currency,active)
     VALUES(${purchaseProductId},${"COUNT-DEMO-"+crypto.randomUUID()},'S','Azul',0,30,'HNL',TRUE) RETURNING id`)[0].id);
