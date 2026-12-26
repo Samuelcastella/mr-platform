@@ -234,6 +234,55 @@ const poBody = {
   ]
 };
 
+// DEMO: monetary precision is part of the purchase-order contract; all inputs
+// below are independently safe integers. Only the server-side totals overflow.
+const exactLimit = Number.MAX_SAFE_INTEGER;
+const precisionPo = {
+  supplierId, destinationLocationId: locationId, currency: "HNL",
+  shippingEstimateMinor: 0, taxEstimateMinor: 0, otherCostsMinor: 0,
+  items: [{ variantId: variantA, quantityOrdered: 1, unitCostMinor: exactLimit }]
+};
+const precisionCases = [
+  { name: "producto unitario × cantidad fuera del rango exacto",
+    body: { ...precisionPo, items: [
+      { variantId: variantA, quantityOrdered: 3, unitCostMinor: 3002399751580331 }
+    ] } },
+  { name: "subtotal de líneas exactas fuera del rango exacto",
+    body: { ...precisionPo, items: [
+      ...precisionPo.items, { variantId: variantB, quantityOrdered: 1, unitCostMinor: 2 }
+    ] } },
+  { name: "total con estimaciones fuera del rango exacto",
+    body: { ...precisionPo, shippingEstimateMinor: 2 } }
+];
+const countPrecisionOrders = async () =>
+  Number((await db`SELECT COUNT(*)::int AS count FROM purchase_orders`)[0].count);
+const countPrecisionItems = async () =>
+  Number((await db`SELECT COUNT(*)::int AS count FROM purchase_order_items`)[0].count);
+const countPrecisionAudits = async () =>
+  Number((await db`SELECT COUNT(*)::int AS count FROM audit_events WHERE action='purchase_order.created'`)[0].count);
+const precisionBefore = [await countPrecisionOrders(), await countPrecisionItems(), await countPrecisionAudits()];
+for (const testCase of precisionCases) {
+  const result = await api("/v1/internal/procurement/purchase-orders", {
+    method: "POST",
+    headers: staffHeaders(manager.session, "proc-precision-" + crypto.randomUUID()),
+    body: JSON.stringify(testCase.body)
+  });
+  ok(result.response.status === 400 && result.body.error === "invalid_cost_total",
+     "rechaza " + testCase.name + " (HTTP " + result.response.status + ")");
+}
+ok(JSON.stringify(precisionBefore) === JSON.stringify([
+  await countPrecisionOrders(), await countPrecisionItems(), await countPrecisionAudits()
+]), "montos inexactos no crean POs, líneas ni auditoría de éxito");
+const validBoundary = await api("/v1/internal/procurement/purchase-orders", {
+  method: "POST",
+  headers: staffHeaders(manager.session, "proc-precision-boundary-" + crypto.randomUUID()),
+  body: JSON.stringify(precisionPo)
+});
+ok(validBoundary.response.status === 201 &&
+  validBoundary.body.purchaseOrder?.grandTotalMinor === exactLimit &&
+  validBoundary.body.purchaseOrder?.items?.[0]?.lineTotalMinor === exactLimit,
+  "el máximo entero seguro mantiene la precisión y respuesta existente");
+
 const createKey = "proc-po-" + crypto.randomUUID();
 const poCreated = await api("/v1/internal/procurement/purchase-orders", {
   method: "POST",

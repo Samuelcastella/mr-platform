@@ -155,6 +155,24 @@ subtotal_minor
 
 The client cannot submit an authoritative grand total.
 
+### Exact totals API acceptance rule (2026-12-24)
+
+As the current HTTP contract represents minor units as JSON numbers, all
+server-calculated line totals, subtotals and grand totals must also be exact,
+non-negative JavaScript safe integers (at most 9,007,199,254,740,991 minor units).
+Reject an input exceeding this representation with HTTP 400
+`invalid_cost_total` before persisting a purchase order, item or success audit.
+Do not clamp, round, or return a successful order with altered amounts.
+Amounts inside the supported range retain the existing numeric response and
+idempotency contract. Supporting larger amounts would require a separate
+explicit decimal-string API migration.
+
+Regression: test an unsafe product of two safe inputs, a sum of individually
+safe line totals exceeding the limit, and a safe subtotal plus estimates
+exceeding the limit, as well as the maximum valid total. Use fictitious
+fixtures in a disposable PostgreSQL instance.
+
+
 ## 7. Purchase Order lifecycle
 
 Create:

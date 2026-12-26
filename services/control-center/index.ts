@@ -491,7 +491,8 @@ function opsNotice(url:URL){
     pickup_payment_required:"Confirma el pago completo del retiro antes de entregar la pieza.",
     pickup_dispatch_not_allowed:"El retiro en tienda no requiere despacho.",
     order_payment_required:"Confirma el pago completo antes de completar el pedido.",
-    cancellation_review_active:"Hay una solicitud de cancelación activa. No avances preparación ni entrega."
+    cancellation_review_active:"Hay una solicitud de cancelación activa. No avances preparación ni entrega.",
+    supplier_inactive:"El proveedor está inactivo. No se publicó la ficha."
   };
   return messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 }
@@ -1651,14 +1652,16 @@ async function vendorReviewPage(url:URL,session:Session){
   if(!result.response?.ok)return shell('<div class="panel empty"><h2>Revisión de proveedores no disponible</h2></div>',session);
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const cards=rows.length?rows.map((r:any)=>{
+    const canApprove=r.supplierActive===true;
+    const supplierLabel=canApprove?"Proveedor activo":r.supplierActive===false?"Proveedor inactivo":"Estado del proveedor no confirmado";
     const actions=r.reviewStatus==="SUBMITTED"
-      ?'<div class="toolbar"><form method="post" action="/vendor-review/'+Number(r.id)+'/approve" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+
+      ?'<div class="toolbar">'+(canApprove?'<form method="post" action="/vendor-review/'+Number(r.id)+'/approve" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+
         '<label>Modelo comercial<select name="commercialModel" required><option value="" selected disabled>Seleccionar</option><option value="third_party">Third party</option><option value="curated">Curated</option><option value="private_label">Private label</option><option value="owned">Owned</option></select></label>'+
         '<label>Condición<select name="defaultCondition" required><option value="" selected disabled>Seleccionar</option><option value="new">Nuevo</option><option value="second_hand">Segunda mano</option><option value="refurbished">Reacondicionado</option></select></label>'+
-        '<label>Nota<input name="note" maxlength="2000" placeholder="Nota opcional"></label><button>Aprobar y publicar</button></form>'+
+        '<label>Nota<input name="note" maxlength="2000" placeholder="Nota opcional"></label><button>Aprobar y publicar</button></form>':'<p role="status">'+esc(supplierLabel)+'. No se puede publicar la ficha.</p>')+
         '<form method="post" action="/vendor-review/'+Number(r.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input name="note" maxlength="2000" placeholder="Motivo de rechazo" required><button class="ghost">Rechazar</button></form></div>'
       :"";
-    return '<article class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.supplierName)+'</div><h3>'+esc(r.name)+'</h3><div class="meta">'+esc(r.category||"Sin categoría")+' · '+esc(r.brand||"Sin marca")+' · '+esc(r.variantCount)+' variantes · '+esc(r.imageCount)+' imágenes</div><div class="meta">Modelo '+esc(r.commercialModel||"Sin clasificar")+' · condición '+esc(r.defaultCondition||"Sin clasificar")+'</div></div><span class="pill">'+esc(r.reviewStatus)+'</span></div>'+actions+'</article>';
+    return '<article class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.supplierName)+' · '+esc(supplierLabel)+'</div><h3>'+esc(r.name)+'</h3><div class="meta">'+esc(r.category||"Sin categoría")+' · '+esc(r.brand||"Sin marca")+' · '+esc(r.variantCount)+' variantes · '+esc(r.imageCount)+' imágenes</div><div class="meta">Modelo '+esc(r.commercialModel||"Sin clasificar")+' · condición '+esc(r.defaultCondition||"Sin clasificar")+'</div></div><span class="pill">'+esc(r.reviewStatus)+'</span></div>'+actions+'</article>';
   }).join(""):'<div class="panel empty">No hay productos de proveedores para revisar.</div>';
   return shell('<div class="eyebrow">Revisión</div><h1>Catálogos de terceros</h1>'+opsNotice(url)+'<p class="meta">Los productos externos permanecen en borrador hasta que el equipo los apruebe.</p><section class="queue">'+cards+'</section>',session);
 }
@@ -2105,6 +2108,14 @@ async function productIntelligencePage(url:URL,session:Session){
   const products:any[]=Array.isArray(result.body?.products)?result.body.products:[];
   const categories:any[]=Array.isArray(result.body?.categories)?result.body.categories:[];
   const missing:any[]=Array.isArray(result.body?.missingDemand)?result.body.missingDemand:[];
+  const hasMonetaryEvidence=result.body?.methodology?.fxConversionApplied===false;
+  const hasCostEvidence=(row:any)=>hasMonetaryEvidence&&
+    typeof row?.costCurrencyMismatchUnits==="number"&&typeof row?.costUnverifiedUnits==="number";
+  const coverage=(row:any)=>hasCostEvidence(row)&&typeof row.costCoveragePct==="number"
+    ?row.costCoveragePct.toFixed(1)+"%":"Sin verificar";
+  const currencyMismatch=(row:any)=>hasCostEvidence(row)?Number(row.costCurrencyMismatchUnits):"—";
+  const unverifiedCost=(row:any)=>hasCostEvidence(row)?Number(row.costUnverifiedUnits):"—";
+
 
   const money=(value:any)=>{
     const entries=Object.entries(value&&typeof value==="object"?value:{});
@@ -2124,8 +2135,9 @@ async function productIntelligencePage(url:URL,session:Session){
         '<div class="metric"><span>Señales demanda</span><b>'+Number(p.demandSignals||0)+'</b></div>'+
       '</div>'+
       '<div class="meta" style="margin-top:12px">Ownership histórico: MR '+Number(mix.mrOwnedUnits||0)+' · terceros '+Number(mix.thirdPartyUnits||0)+' · sin clasificar '+Number(mix.unclassifiedUnits||0)+'</div>'+
-      '<div class="meta">Interés reposición '+Number(p.restockInterest||0)+' · solicitudes vinculadas '+Number(p.productRequests||0)+' · cobertura de costo '+Number(p.costCoveragePct||0).toFixed(1)+'%</div>'+
-      '<div class="meta">Margen bruto proxy conocido: '+money(p.knownGrossMarginProxyByCurrency)+'</div>'+
+      '<div class="meta">Interés reposición '+Number(p.restockInterest||0)+' · solicitudes vinculadas '+Number(p.productRequests||0)+' · cobertura de costo '+coverage(p)+'</div>'+
+      '<div class="meta">Margen bruto proxy conocido: '+(hasCostEvidence(p)?money(p.knownGrossMarginProxyByCurrency):'Sin verificar')+'</div>'+
+      '<div class="meta">Costos excluidos: moneda distinta '+currencyMismatch(p)+' · no verificables '+unverifiedCost(p)+' unidades</div>'+
       (p.productId?'<div style="margin-top:12px"><a class="ghost" href="/assortment-decisions?productId='+Number(p.productId)+'" style="display:inline-flex;text-decoration:none;border-radius:999px;padding:10px 13px;font-weight:900">Registrar decisión</a></div>':'')+
       '</article>';
   }).join(""):'<div class="panel empty">Aún no hay actividad suficiente en esta ventana.</div>';
@@ -2134,7 +2146,7 @@ async function productIntelligencePage(url:URL,session:Session){
     '<article class="item"><div class="item-head"><div><div class="eyebrow">#'+(index+1)+'</div><h3>'+esc(x.category)+'</h3>'+
     '<div class="meta">'+Number(x.productsWithActivity||0)+' productos con señal · venta completada '+money(x.completedGrossByCurrency)+'</div></div>'+
     '<span class="pill">'+Number(x.completedUnits||0)+' unidades</span></div>'+
-    '<div class="meta">Devueltas '+Number(x.returnedUnits||0)+' · stock '+Number(x.currentAvailableUnits||0)+' · demanda '+Number(x.demandSignals||0)+' · cobertura de costo '+Number(x.costCoveragePct||0).toFixed(1)+'%</div>'+
+    '<div class="meta">Devueltas '+Number(x.returnedUnits||0)+' · stock '+Number(x.currentAvailableUnits||0)+' · demanda '+Number(x.demandSignals||0)+' · cobertura de costo '+coverage(x)+'</div>'+
     '<div style="margin-top:12px"><a class="ghost" href="/assortment-decisions?category='+encodeURIComponent(String(x.category||""))+'" style="display:inline-flex;text-decoration:none;border-radius:999px;padding:10px 13px;font-weight:900">Registrar decisión</a></div></article>'
   ).join(""):'<div class="panel empty">Sin categorías con actividad.</div>';
 
@@ -2150,12 +2162,15 @@ async function productIntelligencePage(url:URL,session:Session){
     '<div class="eyebrow">Decisiones de surtido</div><h1>Inteligencia de producto</h1>'+
     '<p class="meta">Señales observables para decidir qué seguir probando, comprar directamente o estudiar para marca propia. No existe score automático ni recomendación de inversión.</p>'+
     filters+
-    '<div class="notice">El “margen bruto proxy” usa precio de línea menos cost basis histórico conocido. No incluye todas las asignaciones, impuestos, fees o costos operativos y no es utilidad contable.</div>'+
+    '<div class="notice">El “margen bruto proxy” sólo usa costos históricos verificables en la misma moneda de venta. Los costos en otra moneda o sin evidencia no se incluyen ni se convierten. No incluye todas las asignaciones, impuestos, comisiones o costos operativos y no es utilidad contable.</div>'+
+    (!hasMonetaryEvidence?'<div class="notice">La versión actual de la API todavía no informa evidencia monetaria verificable. Se ocultan los márgenes y cobertura para evitar cifras incorrectas.</div>':'')+
     '<section class="grid" style="margin-bottom:22px">'+
       '<div class="metric"><span>Órdenes completadas</span><b>'+Number(summary.completedOrders||0)+'</b></div>'+
       '<div class="metric"><span>Unidades completadas</span><b>'+Number(summary.completedUnits||0)+'</b></div>'+
       '<div class="metric"><span>Unidades devueltas</span><b>'+Number(summary.returnedUnits||0)+'</b></div>'+
-      '<div class="metric"><span>Cobertura de costo</span><b>'+Number(summary.costCoveragePct||0).toFixed(1)+'%</b></div>'+
+      '<div class="metric"><span>Cobertura de costo</span><b>'+coverage(summary)+'</b></div>'+
+      '<div class="metric"><span>Costos en moneda distinta (unidades)</span><b>'+currencyMismatch(summary)+'</b></div>'+
+      '<div class="metric"><span>Costos no verificables (unidades)</span><b>'+unverifiedCost(summary)+'</b></div>'+
     '</section>'+
     '<section style="margin-bottom:28px"><h2>Productos</h2><div class="queue">'+productCards+'</div></section>'+
     '<section style="margin-bottom:28px"><h2>Categorías</h2><div class="queue">'+categoryCards+'</div></section>'+
@@ -4141,7 +4156,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
           defaultCondition:action==="APPROVE"?String(fd.get("defaultCondition")||"").trim():null
         }
       });
-      return redirect("/vendor-review?n="+catalogResult(result,"action"));
+      return redirect("/vendor-review?n="+(result.body?.error==="supplier_inactive"?"supplier_inactive":catalogResult(result,"action")));
     }
 
     if(url.pathname==="/purchases"&&req.method==="POST"){

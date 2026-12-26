@@ -301,6 +301,85 @@ ok(
   "un proveedor no puede ver el catálogo privado de otro"
 );
 
+// M11: a previously invited / authenticated supplier cannot continue onboarding or publish new listings after deactivation.
+const vendorHeaders = { "content-type": "application/json", cookie: vendorCookie, "x-csrf-token": vendorCsrf };
+const createDraft = (sku: string) => api("/v1/vendor/catalog/products", {
+  method: "POST", headers: vendorHeaders,
+  body: JSON.stringify({ name: sku, sku, price: 30, stock: 1, imageUrl: "https://example.com/demo.jpg" })
+});
+const pending = await createDraft("DEMO-INACTIVE-PENDING");
+const pendingId = Number(pending.body?.product?.id);
+ok(pending.response.status === 201 && pendingId > 0, "DEMO crea producto previo a desactivación");
+const pendingSubmit = await api(`/v1/vendor/catalog/products/${pendingId}/submit`, {method: "POST", headers: vendorHeaders, body: "{}"});
+ok(pendingSubmit.response.status === 200, "DEMO producto queda pendiente de revisión");
+const oldDraft = await createDraft("DEMO-INACTIVE-DRAFT");
+const oldDraftId = Number(oldDraft.body?.product?.id);
+ok(oldDraft.response.status === 201 && oldDraftId > 0, "DEMO segundo borrador previo a desactivación");
+const unusedInvite = await api("/v1/internal/vendor-invitations", {method: "POST", headers: internalHeaders,
+  body: JSON.stringify({supplierId: supplierOneId, email: "demo-inactive@example.com"})});
+const unusedToken = String(unusedInvite.body?.invitation?.token || "");
+ok(unusedInvite.response.status === 201 && unusedToken.length > 30, "DEMO invitación no consumida antes de desactivación");
+const beforeCounts = await db`SELECT (SELECT COUNT(*)::int FROM vendor_users) AS users, (SELECT COUNT(*)::int FROM vendor_sessions) AS sessions,
+ (SELECT COUNT(*)::int FROM products) AS products, (SELECT COUNT(*)::int FROM inventory_movements) AS movements`;
+const deactivated = await api(`/v1/internal/suppliers/${supplierOneId}`, {method: "PATCH", headers: internalHeaders, body: JSON.stringify({active: false})});
+ok(deactivated.response.status === 200 && deactivated.body?.supplier?.active === false, "staff desactiva proveedor DEMO por ruta real");
+const inactiveInspect = await api("/v1/vendor/invitation?token=" + encodeURIComponent(unusedToken));
+ok(inactiveInspect.response.status === 410 && inactiveInspect.body?.invitation?.valid === false, "invitación anterior no está disponible tras desactivación");
+const inactiveAccept = await api("/v1/vendor/invitation/accept", {method: "POST", headers: {"content-type": "application/json"},
+ body: JSON.stringify({token: unusedToken, email: "demo-inactive@example.com", displayName: "DEMO", password: "Demo-Password-2026"})});
+ok(inactiveAccept.response.status === 410, "no se activa usuario con invitación de proveedor inactivo");
+const inactiveLogin = await api("/v1/vendor/auth/login", {method: "POST", headers: {"content-type": "application/json"},
+ body: JSON.stringify({email: "vendor1@example.com", password: "Vendor-Strong-Password-2026"})});
+ok(inactiveLogin.response.status === 401 && inactiveLogin.body?.error === "invalid_credentials" && !cookieFrom(inactiveLogin.response), "proveedor inactivo no inicia sesión ni obtiene cookie");
+const inactiveMe = await api("/v1/vendor/auth/me", {headers: {cookie: vendorCookie}});
+ok(inactiveMe.response.status === 401, "sesión previa pierde acceso a identidad tras desactivación");
+const inactiveCatalog = await api("/v1/vendor/catalog", {headers: {cookie: vendorCookie}});
+ok(inactiveCatalog.response.status === 401 && !inactiveCatalog.body?.data, "sesión previa pierde acceso a catálogo privado");
+const blockedNew = await createDraft("DEMO-INACTIVE-BLOCKED");
+ok(blockedNew.response.status === 401, "sesión previa no puede crear nuevo producto");
+const blockedSubmit = await api(`/v1/vendor/catalog/products/${oldDraftId}/submit`, {method: "POST", headers: vendorHeaders, body: "{}"});
+ok(blockedSubmit.response.status === 401, "sesión previa no puede enviar borrador de proveedor inactivo");
+const blockedApproval = await api(`/v1/internal/vendor-products/${pendingId}/review`, {method: "POST", headers: internalHeaders,
+ body: JSON.stringify({decision: "APPROVE", commercialModel: "curated", defaultCondition: "new"})});
+ok(blockedApproval.response.status === 409 && blockedApproval.body?.error === "supplier_inactive", "staff no puede publicar nuevo producto de proveedor inactivo");
+const bypassApproval = await api(`/v1/internal/catalog/products/${pendingId}`, {method: "PATCH", headers: internalHeaders,
+ body: JSON.stringify({status: "active", commercialModel: "curated", defaultCondition: "new"})});
+ok(bypassApproval.response.status === 409 && bypassApproval.body?.error === "vendor_review_required", "catálogo genérico no permite saltar revisión de ficha pendiente");
+const afterCounts = await db`SELECT (SELECT COUNT(*)::int FROM vendor_users) AS users, (SELECT COUNT(*)::int FROM vendor_sessions) AS sessions,
+ (SELECT COUNT(*)::int FROM products) AS products, (SELECT COUNT(*)::int FROM inventory_movements) AS movements`;
+ok(JSON.stringify(beforeCounts[0]) === JSON.stringify(afterCounts[0]), "bloqueos no crean usuarios, sesiones, productos ni movimientos");
+const persisted = await db`SELECT id,review_status,status FROM products WHERE id IN (${pendingId},${oldDraftId},${productId}) ORDER BY id`;
+const persistedById = new Map(persisted.map((p: any) => [Number(p.id), p]));
+ok(persistedById.get(oldDraftId)?.review_status === "DRAFT" && persistedById.get(pendingId)?.review_status === "SUBMITTED" && persistedById.get(pendingId)?.status === "draft", "borrador y pendiente conservan estado; no hay publicación");
+ok(persistedById.get(productId)?.review_status === "APPROVED" && persistedById.get(productId)?.status === "active", "producto histórico aprobado conserva estado");
+const publicAfterBlocked = await api("/v1/products?status=active");
+ok(!publicAfterBlocked.body?.data?.some((p: any) => Number(p.id) === pendingId), "catálogo público no muestra ficha pendiente bloqueada");
+const staffReject = await api(`/v1/internal/vendor-products/${pendingId}/review`, {method: "POST", headers: internalHeaders,
+ body: JSON.stringify({decision: "REJECT", note: "DEMO proveedor inactivo"})});
+ok(staffReject.response.status === 200 && staffReject.body?.product?.review_status === "REJECTED", "staff aún puede rechazar pendiente sin publicar");
+const activeVendor = await api("/v1/vendor/catalog", {headers: {cookie: cookieFrom(loginTwo.response)}});
+ok(activeVendor.response.status === 200, "segundo proveedor activo conserva acceso");
+
+// Competing deactivation wins by taking the supplier row first. The session check
+// sees the previously committed ACTIVE row; the write must wait and recheck.
+const activeTwoHeaders={"content-type":"application/json",cookie:cookieFrom(loginTwo.response),"x-csrf-token":String(loginTwo.body?.csrfToken||"")};
+let racingCreate: Promise<any> | undefined;
+let observedWait=false;
+await db.begin(async tx => {
+  await tx`UPDATE suppliers SET active=FALSE WHERE id=${supplierTwoId}`;
+  racingCreate=api("/v1/vendor/catalog/products",{method:"POST",headers:activeTwoHeaders,body:JSON.stringify({name:"DEMO race",sku:"DEMO-INACTIVE-RACE",price:30,stock:1})});
+  for(let i=0;i<100;i++) {
+    const waits=await tx`SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM suppliers%FOR SHARE%'`;
+    if(waits.length){observedWait=true;break;}
+    // pg_stat_activity snapshots are transaction-cached unless cleared.
+    await tx`SELECT pg_stat_clear_snapshot()`;
+    await Bun.sleep(20);
+  }
+});
+const racingResult=await racingCreate;
+ok(observedWait,"carrera DEMO observa escritura de proveedor bloqueada por desactivación");
+ok(racingResult?.response.status===401 && (await db`SELECT 1 FROM product_variants WHERE sku='DEMO-INACTIVE-RACE'`).length===0,"tras commit de desactivación, escritura concurrente revalida y no crea variante");
+
 await db.end();
 
 if (failures) {
