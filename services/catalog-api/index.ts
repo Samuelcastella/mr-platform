@@ -509,6 +509,12 @@ const server=Bun.serve({
 
       if (!rows.length) return json({ error: "not_found" }, 404);
       const row = rows[0];
+      let moreUnitsResponse=decodeMoreUnits(row.more_units_response);
+      // Previous storefront versions label every amount HNL. Do not expose a
+      // USD amount to them until they opt in to explicit-currency rendering.
+      if(moreUnitsResponse?.currency==="USD"&&url.searchParams.get("quoteCurrency")!=="explicit"){
+        moreUnitsResponse={...moreUnitsResponse,unitPriceMinor:null,totalPriceMinor:null,currency:null};
+      }
       return json({
         inquiry: {
           id: row.id,
@@ -516,7 +522,7 @@ const server=Bun.serve({
           status: row.status,
           createdAt: row.created_at,
           updatedAt: row.updated_at,
-          moreUnits: decodeMoreUnits(row.more_units), moreUnitsResponse: decodeMoreUnits(row.more_units_response),
+          moreUnits: decodeMoreUnits(row.more_units), moreUnitsResponse,
           product: row.product_id ? { id: row.product_id, name: row.product_name, slug: row.product_slug } : null
         }
       });

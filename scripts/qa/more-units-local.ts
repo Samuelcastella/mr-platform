@@ -101,6 +101,13 @@ try{
  const finalHistory=await db`SELECT count(*)::int AS n FROM more_units_responses WHERE inquiry_id=${inquiry.id}`;assert.equal(finalHistory[0].n,3);
  const finalReply=await request("/api/v1/inquiries/"+inquiry.id+"?token="+inquiry.token);const finalResponse=finalReply.body.inquiry.moreUnitsResponse;assert.equal(finalResponse.availability,"unconfirmed");assert.equal(finalResponse.confirmedQuantity,null);assert.equal(finalResponse.unitPriceMinor,null);assert.equal(finalResponse.totalPriceMinor,null);assert.equal(finalResponse.readyDate,null);
 
+ const invalid=await reply({availability:"unconfirmed",quantity:1,unitPriceMinor:null,readyDate:null,expectedRevision:3,confirmed:true});assert.equal(invalid.status,400);assert.equal(invalid.body.error,"unconfirmed_fields");
+ const invalidCurrency=await reply({...responseBody,currency:"EUR",expectedRevision:3});assert.equal(invalidCurrency.status,400);assert.equal(invalidCurrency.body.error,"invalid_currency");
+ const usdKey=crypto.randomUUID(),usdBody={...responseBody,currency:"USD",quantity:5,unitPriceMinor:3075,expectedRevision:3};
+ const usd=await reply(usdBody,usdKey);assert.equal(usd.status,201);assert.equal(usd.body.response.currency,"USD");assert.equal(usd.body.response.totalPriceMinor,15375);
+ assert.equal((await reply({...usdBody,currency:"HNL"},usdKey)).status,409,"currency is part of idempotency");
+ const legacyUSD=await request("/api/v1/inquiries/"+inquiry.id+"?token="+inquiry.token);assert.equal(legacyUSD.body.inquiry.moreUnitsResponse.unitPriceMinor,null,"legacy client must not relabel USD as HNL");
+ const explicitUSD=await request("/api/v1/inquiries/"+inquiry.id+"?token="+inquiry.token+"&quoteCurrency=explicit");assert.equal(explicitUSD.body.inquiry.moreUnitsResponse.unitPriceMinor,3075);assert.equal(explicitUSD.body.inquiry.moreUnitsResponse.currency,"USD");
  const refs=await db`SELECT id,public_token AS token,kind,status,created_at AS "createdAt",updated_at AS "updatedAt",true AS "quantityRequest" FROM public_inquiries WHERE more_units IS NOT NULL ORDER BY id LIMIT 2`;
  const responseBrowser=launch(["node","scripts/qa/more-units-response-browser.cjs"],{...common,MR_REPLY_REFS:JSON.stringify(refs),MR_REPLY_EMAIL:email,MR_REPLY_PASSWORD:password});assert.equal(await responseBrowser.exited,0);
  assert.equal(await counts(),before,"orders, payments, reservations, inventory and movements unchanged");

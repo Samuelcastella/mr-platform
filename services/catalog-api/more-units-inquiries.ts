@@ -114,19 +114,21 @@ export async function respondMoreUnits(req: Request, db: DB, id: number) {
   if(!uuid.test(key))return json({error:"invalid_request_key"},400);
   let b:any;
   try { b=await req.json() } catch { return json({error:"invalid_json"},400) }
-  const allowed=["availability","quantity","unitPriceMinor","readyDate","message","expectedRevision","confirmed"];
+  const allowed=["availability","quantity","unitPriceMinor","currency","readyDate","message","expectedRevision","confirmed"];
   if(!b||typeof b!=="object"||Array.isArray(b)||Object.keys(b).some(k=>!allowed.includes(k))||b.confirmed!==true||
-    !Number.isSafeInteger(b.expectedRevision)||b.expectedRevision<0||!["confirmed","unconfirmed","unavailable"].includes(b.availability))
-    return json({error:"invalid_response"},400);
-  const quantity=b.quantity??null, unitPriceMinor=b.unitPriceMinor??null, readyDate=b.readyDate??null;
-  const message=b.message??null;
-  if((message!==null&&(typeof message!=="string"||message.length>500))||
-    (b.availability==="confirmed"&&(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000))||
-    (b.availability!=="confirmed"&&(quantity!==(b.availability==="unavailable"?0:null)||unitPriceMinor!==null||readyDate!==null))||
-    (unitPriceMinor!==null&&(!Number.isSafeInteger(unitPriceMinor)||unitPriceMinor<0||unitPriceMinor>1000000000))||
-    (readyDate!==null&&(typeof readyDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(readyDate)||!Number.isFinite(Date.parse(readyDate))||new Date(readyDate).toISOString().slice(0,10)!==readyDate)))
-    return json({error:"invalid_response"},400);
-  const normalized={availability:b.availability,quantity,unitPriceMinor,readyDate,message:message?.trim()||null,expectedRevision:b.expectedRevision};
+    !Number.isSafeInteger(b.expectedRevision)||b.expectedRevision<0)return json({error:"invalid_response"},400);
+  if(!["confirmed","unconfirmed","unavailable"].includes(b.availability))return json({error:"invalid_availability"},400);
+  const quantity=b.quantity??null,unitPriceMinor=b.unitPriceMinor??null,readyDate=b.readyDate??null,message=b.message??null;
+  // Legacy writers omitted currency and always quoted HNL. Preserve that
+  // semantic and the old idempotency hash for HNL requests.
+  const currency=unitPriceMinor===null?null:("currency" in b?b.currency:"HNL");
+  if(message!==null&&(typeof message!=="string"||message.length>500))return json({error:"invalid_message"},400);
+  if(b.availability==="confirmed"&&(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000))return json({error:"quantity_required"},400);
+  if(b.availability!=="confirmed"&&(quantity!==(b.availability==="unavailable"?0:null)||unitPriceMinor!==null||readyDate!==null))return json({error:"unconfirmed_fields"},400);
+  if(unitPriceMinor!==null&&(!Number.isSafeInteger(unitPriceMinor)||unitPriceMinor<0||unitPriceMinor>1000000000))return json({error:"invalid_price"},400);
+  if((unitPriceMinor===null&&b.currency!=null)||(unitPriceMinor!==null&&!["HNL","USD"].includes(currency)))return json({error:"invalid_currency"},400);
+  if(readyDate!==null&&(typeof readyDate!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(readyDate)||!Number.isFinite(Date.parse(readyDate))||new Date(readyDate).toISOString().slice(0,10)!==readyDate))return json({error:"invalid_date"},400);
+  const normalized={availability:b.availability,quantity,unitPriceMinor,readyDate,message:message?.trim()||null,expectedRevision:b.expectedRevision,...(currency==="USD"?{currency}: {})};
   const hash=createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
   const actor=auth.actor;
   const out:any=await db.begin(async(tx:DB)=>{
@@ -139,7 +141,7 @@ export async function respondMoreUnits(req: Request, db: DB, id: number) {
     if(revision!==b.expectedRevision)return {error:"response_changed",status:409};
     if(quantity!==null&&quantity>request.totalQuantity)return {error:"quantity_exceeds_requested",status:400};
     const response={revision:revision+1,availability:b.availability,confirmedQuantity:quantity,unitPriceMinor,
-      totalPriceMinor:unitPriceMinor===null?null:unitPriceMinor*quantity,currency:unitPriceMinor===null?null:"HNL",readyDate,message:normalized.message,recordedAt:new Date().toISOString()};
+      totalPriceMinor:unitPriceMinor===null?null:unitPriceMinor*quantity,currency,readyDate,message:normalized.message,recordedAt:new Date().toISOString()};
     const payload=JSON.stringify(response);
     await tx`INSERT INTO more_units_responses(inquiry_id,revision,request_key,request_hash,payload,staff_user_id)
       VALUES(${id},${response.revision},${key},${hash},${payload}::text::jsonb,${actor.userId})`;
