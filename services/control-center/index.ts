@@ -491,7 +491,8 @@ function opsNotice(url:URL){
     pickup_payment_required:"Confirma el pago completo del retiro antes de entregar la pieza.",
     pickup_dispatch_not_allowed:"El retiro en tienda no requiere despacho.",
     order_payment_required:"Confirma el pago completo antes de completar el pedido.",
-    cancellation_review_active:"Hay una solicitud de cancelación activa. No avances preparación ni entrega."
+    cancellation_review_active:"Hay una solicitud de cancelación activa. No avances preparación ni entrega.",
+    supplier_inactive:"El proveedor está inactivo. No se publicó la ficha."
   };
   return messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
 }
@@ -1651,14 +1652,16 @@ async function vendorReviewPage(url:URL,session:Session){
   if(!result.response?.ok)return shell('<div class="panel empty"><h2>Revisión de proveedores no disponible</h2></div>',session);
   const rows:any[]=Array.isArray(result.body?.data)?result.body.data:[];
   const cards=rows.length?rows.map((r:any)=>{
+    const canApprove=r.supplierActive===true;
+    const supplierLabel=canApprove?"Proveedor activo":r.supplierActive===false?"Proveedor inactivo":"Estado del proveedor no confirmado";
     const actions=r.reviewStatus==="SUBMITTED"
-      ?'<div class="toolbar"><form method="post" action="/vendor-review/'+Number(r.id)+'/approve" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+
+      ?'<div class="toolbar">'+(canApprove?'<form method="post" action="/vendor-review/'+Number(r.id)+'/approve" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'">'+
         '<label>Modelo comercial<select name="commercialModel" required><option value="" selected disabled>Seleccionar</option><option value="third_party">Third party</option><option value="curated">Curated</option><option value="private_label">Private label</option><option value="owned">Owned</option></select></label>'+
         '<label>Condición<select name="defaultCondition" required><option value="" selected disabled>Seleccionar</option><option value="new">Nuevo</option><option value="second_hand">Segunda mano</option><option value="refurbished">Reacondicionado</option></select></label>'+
-        '<label>Nota<input name="note" maxlength="2000" placeholder="Nota opcional"></label><button>Aprobar y publicar</button></form>'+
+        '<label>Nota<input name="note" maxlength="2000" placeholder="Nota opcional"></label><button>Aprobar y publicar</button></form>':'<p role="status">'+esc(supplierLabel)+'. No se puede publicar la ficha.</p>')+
         '<form method="post" action="/vendor-review/'+Number(r.id)+'/reject" class="toolbar"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input name="note" maxlength="2000" placeholder="Motivo de rechazo" required><button class="ghost">Rechazar</button></form></div>'
       :"";
-    return '<article class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.supplierName)+'</div><h3>'+esc(r.name)+'</h3><div class="meta">'+esc(r.category||"Sin categoría")+' · '+esc(r.brand||"Sin marca")+' · '+esc(r.variantCount)+' variantes · '+esc(r.imageCount)+' imágenes</div><div class="meta">Modelo '+esc(r.commercialModel||"Sin clasificar")+' · condición '+esc(r.defaultCondition||"Sin clasificar")+'</div></div><span class="pill">'+esc(r.reviewStatus)+'</span></div>'+actions+'</article>';
+    return '<article class="item"><div class="item-head"><div><div class="eyebrow">'+esc(r.supplierName)+' · '+esc(supplierLabel)+'</div><h3>'+esc(r.name)+'</h3><div class="meta">'+esc(r.category||"Sin categoría")+' · '+esc(r.brand||"Sin marca")+' · '+esc(r.variantCount)+' variantes · '+esc(r.imageCount)+' imágenes</div><div class="meta">Modelo '+esc(r.commercialModel||"Sin clasificar")+' · condición '+esc(r.defaultCondition||"Sin clasificar")+'</div></div><span class="pill">'+esc(r.reviewStatus)+'</span></div>'+actions+'</article>';
   }).join(""):'<div class="panel empty">No hay productos de proveedores para revisar.</div>';
   return shell('<div class="eyebrow">Revisión</div><h1>Catálogos de terceros</h1>'+opsNotice(url)+'<p class="meta">Los productos externos permanecen en borrador hasta que el equipo los apruebe.</p><section class="queue">'+cards+'</section>',session);
 }
@@ -4141,7 +4144,7 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
           defaultCondition:action==="APPROVE"?String(fd.get("defaultCondition")||"").trim():null
         }
       });
-      return redirect("/vendor-review?n="+catalogResult(result,"action"));
+      return redirect("/vendor-review?n="+(result.body?.error==="supplier_inactive"?"supplier_inactive":catalogResult(result,"action")));
     }
 
     if(url.pathname==="/purchases"&&req.method==="POST"){
