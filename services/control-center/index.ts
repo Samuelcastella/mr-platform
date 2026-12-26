@@ -424,10 +424,12 @@ async function dashboard(url:URL,session:Session){
 
   const items=rows.length?rows.map((r:any)=>`
     <article class="item">
-      <div class="item-head"><div><span class="pill ${Number(r.priority)>=2?"high":""}">${esc(labels[r.kind]||r.kind)}</span><h3>#${r.id} · ${esc(r.name)}</h3><div class="meta">${esc(r.contact)} · ${esc(r.country_code||"Sin país")} · ${new Date(r.created_at).toLocaleString("es-HN")}${r.product_name?" · "+esc(r.product_name):""}</div></div><span class="pill">${esc(labels[r.status]||r.status)}</span></div>
+      <div class="item-head"><div><span class="pill ${Number(r.priority)>=2?"high":""}">${esc(labels[r.kind]||r.kind)}</span><h3>#${r.id} · ${esc(r.name)}</h3><div class="meta">${esc(r.contact)} · País de contacto: ${esc(r.country_code||"Sin indicar")} · ${new Date(r.created_at).toLocaleString("es-HN")}${r.product_name?" · "+esc(r.product_name):""}</div></div><span class="pill">${esc(labels[r.status]||r.status)}</span></div>
       <div class="message">${esc(r.message||"Sin mensaje")}</div>
       ${r.more_units?.quantityMeaning==="total_requested"?`<div class="suggest"><b>Solicitud de cantidad total: ${Number(r.more_units.totalQuantity)} unidades</b><br>${esc(r.more_units.productName)} · SKU ${esc(r.more_units.sku)} · Talla ${esc(r.more_units.size||"—")} · Color ${esc(r.more_units.color||"—")}<br>${r.more_units_response?"Respuesta registrada. ":"Respuesta pendiente. "}Contacto autorizado solamente para esta solicitud; no es un pedido ni confirma stock, precio o plazo.</div>`:""}
+      ${r.more_units?.deliveryIntent?.kind==="delivery_quote"&&r.more_units.deliveryIntent.quoteStatus==="pending"?`<div class="suggest"><b>Destino de entrega solicitado:</b> ${esc([r.more_units.deliveryIntent.city,r.more_units.deliveryIntent.region,r.more_units.deliveryIntent.countryName].filter(Boolean).join(", "))}${r.more_units.deliveryIntent.preferredCarrier?`<br>Paquetería preferida (sin confirmar): ${esc(r.more_units.deliveryIntent.preferredCarrier)}`:""}${r.more_units.deliveryIntent.preferredMode?`<br>Modalidad preferida (sin confirmar): ${esc(({CONSOLIDATED:"Consolidada",STANDARD:"Estándar",EXPRESS:"Exprés",FLEXIBLE:"Flexible, comparar opciones"} as Record<string,string>)[r.more_units.deliveryIntent.preferredMode]||"Sin confirmar")}`:""}<br>Envío por cotizar. No hay tarifa, cobertura ni plazo confirmado. La respuesta de precio del producto no incluye transporte.</div>`:""}
 
+      ${Bun.env.ENABLE_INQUIRY_SHIPPING_CHOICES==="true"&&r.more_units?.deliveryIntent?.kind==="delivery_quote"?`<p><a href="/inquiries/${Number(r.id)}/shipping-choices">Gestionar cotización de envío</a></p>`:""}
       ${r.more_units?.quantityMeaning==="total_requested"?`<div class="panel"><b>Respuesta al cliente</b>
         ${r.more_units_response?`<p>Revisión ${Number(r.more_units_response.revision)} · ${esc(({confirmed:"Cantidad confirmada",unconfirmed:"Sin confirmar",unavailable:"No disponible"} as Record<string,string>)[r.more_units_response.availability]||"Sin confirmar")} · Cantidad total: ${esc(r.more_units_response.confirmedQuantity??"Sin confirmar")} · Precio unitario: ${r.more_units_response.unitPriceMinor==null?"Sin confirmar":esc(hnlMinor(r.more_units_response.unitPriceMinor))} · Fecha: ${esc(r.more_units_response.readyDate||"Sin confirmar")}</p><p>${esc(r.more_units_response.message||"")}</p>`:"<p>Sin respuesta registrada.</p>"}
         ${canManageInquiries?`<form class="actions" method="post" action="/inquiries/${r.id}/more-units-response">
@@ -494,6 +496,28 @@ function opsNotice(url:URL){
     cancellation_review_active:"Hay una solicitud de cancelación activa. No avances preparación ni entrega."
   };
   return messages[n]?'<div class="notice">'+esc(messages[n])+'</div>':"";
+}
+
+function shippingQuoteMoney(v:any,currency:any){if(!Number.isSafeInteger(v)||v<0||!["HNL","USD"].includes(currency))return "Sin confirmar";const n=BigInt(v);return currency+" "+(n/100n).toString()+"."+(n%100n).toString().padStart(2,"0")}
+const shippingLevelLabels:Record<string,string>={CONSOLIDATED:"Consolidada",STANDARD:"Estándar",EXPRESS:"Exprés"};
+async function shippingQuotePage(id:number,session:Session){
+ const r=await api(`/v1/internal/inquiries/${id}/shipping-choices`,{cookieHeader:session.cookieHeader});
+ if(!r.response?.ok)return shell('<h1>Cotización de envío no disponible</h1><p>Regresa a la bandeja y verifica acceso y versión.</p><a href="/?kind=product_request">Volver a solicitudes</a>',session);
+ const d=r.body,dest=d.destination||{},rows=(d.currentQuote?.groups||[]).flatMap((g:any)=>g.options||[]),selected=d.selection?.selectedOption;
+ const options=rows.map((o:any)=>'<article class="item"><b>'+esc(shippingLevelLabels[o.serviceLevel]||"Modalidad")+' · '+esc(o.carrierName)+' · '+esc(o.carrierServiceName)+'</b><p>'+esc(shippingQuoteMoney(o.shippingMinor,o.currency))+' · preparación '+esc(o.preparation.minMinutes)+'–'+esc(o.preparation.maxMinutes)+' min · tránsito '+esc(o.transit.minMinutes)+'–'+esc(o.transit.maxMinutes)+' min</p><p>Vence UTC: '+esc(o.validUntil)+(o.consolidationCutoffAt?' · Corte UTC '+esc(o.consolidationCutoffAt):'')+'</p></article>').join("");
+ const fields=Object.entries(shippingLevelLabels).map(([level,title])=>{
+ const n=(name:string)=>level+"_"+name;
+ return '<fieldset class="panel"><legend>'+esc(title)+'</legend><label><input type="checkbox" name="'+n("enabled")+'" value="yes"> Incluir opción verificada</label><div class="toolbar"><label>Transportista<input name="'+n("carrierName")+'" maxlength="160"></label><label>Servicio confirmado<input name="'+n("carrierServiceName")+'" maxlength="160"></label><label>Modalidad de transporte<select name="'+n("fulfillmentModality")+'"><option value="">Selecciona</option><option value="LOCAL_DELIVERY">Entrega local</option><option value="COURIER">Paquetería</option></select></label><label>Precio del envío<input name="'+n("price")+'" inputmode="decimal" placeholder="Sin estimar"></label><label>Moneda<select name="'+n("currency")+'"><option value="">Selecciona</option><option>HNL</option><option>USD</option></select></label><label>Preparación mínima (min)<input name="'+n("prepMin")+'" type="number" min="0" step="1"></label><label>Preparación máxima (min)<input name="'+n("prepMax")+'" type="number" min="0" step="1"></label><label>Tránsito mínimo (min)<input name="'+n("transitMin")+'" type="number" min="0" step="1"></label><label>Tránsito máximo (min)<input name="'+n("transitMax")+'" type="number" min="0" step="1"></label><label>Distancia confirmada (metros; opcional)<input name="'+n("distanceMeters")+'" type="number" min="0" step="1"></label><label>Vencimiento UTC<input name="'+n("validUntil")+'" placeholder="AAAA-MM-DDTHH:mm:ss.sssZ"></label>'+(level==="CONSOLIDATED"?'<label>Corte confirmado UTC<input name="'+n("cutoff")+'" placeholder="AAAA-MM-DDTHH:mm:ss.sssZ"></label>':'')+'<label>Versión de política (referencia)<input name="'+n("policyVersion")+'" maxlength="128"></label><label>Evidencia privada (identificador, no datos personales)<input name="'+n("verificationReference")+'" maxlength="128"></label></div></fieldset>';
+ }).join("");
+ const form=d.canRecord&&d.origins?.length?'<form method="post" action="/inquiries/'+id+'/shipping-choices"><input type="hidden" name="csrf" value="'+esc(session.csrf)+'"><input type="hidden" name="key" value="'+crypto.randomUUID()+'"><input type="hidden" name="expectedRevision" value="'+Number(d.expectedRevision)+'"><label>Origen confirmado<select name="originLocationId" required><option value="">Selecciona</option>'+d.origins.map((l:any)=>'<option value="'+Number(l.id)+'">'+esc(l.name)+'</option>').join("")+'</select></label><label>Referencia privada del paquete verificado<input name="parcelProfileReference" required maxlength="128"></label>'+fields+'<label><input type="checkbox" name="confirmed" value="yes" required> Confirmo transportista, cobertura del destino indicado, paquete, precio total del envío, política, tiempos y vigencia. Si falta algún dato, no cotizo. No es pedido ni reserva.</label><button>Registrar nueva revisión de cotización</button></form>':'<p>Sin permiso, origen habilitado o destino verificable para cotizar.</p>';
+ return shell('<h1>Cotización de envío</h1><p>Solicitud #'+id+' · '+esc(d.productName)+' · '+esc(d.quantity)+' unidades</p><p>Destino indicado: '+esc([dest.city,dest.region,dest.countryName].filter(Boolean).join(", "))+'</p><p>Solo transporte. El precio de producto no incluye envío. No confirma compras, despacho ni cargos.</p><a href="/?kind=product_request">Volver a solicitudes</a><h2>Revisión vigente #'+Number(d.expectedRevision)+'</h2>'+(options||'<p>Sin opciones vigentes verificadas.</p>')+(selected?'<p>Preferencia registrada por el cliente: '+esc(shippingLevelLabels[selected.serviceLevel]||"Modalidad")+' · '+esc(shippingQuoteMoney(selected.shippingMinor,selected.currency))+'. No es pedido.</p>':'')+form,session);
+}
+function shippingQuoteForm(fd:FormData){
+ const get=(name:string)=>String(fd.get(name)||"").trim();
+ const num=(name:string)=>/^\d{1,9}$/.test(get(name))?Number(get(name)):null;
+ const money=(name:string)=>{const raw=get(name).replace(",",".");if(!/^\d{1,12}(\.\d{1,2})?$/.test(raw))return null;const [whole,frac=""]=raw.split(".");return Number(whole)*100+Number(frac.padEnd(2,"0"))};
+ const options=Object.keys(shippingLevelLabels).filter(level=>get(level+"_enabled")==="yes").map(level=>{const n=(name:string)=>level+"_"+name;return {serviceLevel:level,fulfillmentModality:get(n("fulfillmentModality")),carrierName:get(n("carrierName")),carrierServiceName:get(n("carrierServiceName")),policyVersion:get(n("policyVersion")),verificationReference:get(n("verificationReference")),shippingMinor:money(n("price")),currency:get(n("currency")),distanceMeters:get(n("distanceMeters"))?num(n("distanceMeters")):null,preparation:{minMinutes:num(n("prepMin")),maxMinutes:num(n("prepMax"))},transit:{minMinutes:num(n("transitMin")),maxMinutes:num(n("transitMax"))},validUntil:get(n("validUntil")),consolidationCutoffAt:level==="CONSOLIDATED"?get(n("cutoff")):null}});
+ return {expectedRevision:num("expectedRevision"),originLocationId:num("originLocationId"),parcelProfileReference:get("parcelProfileReference"),confirmed:get("confirmed")==="yes",options};
 }
 
 function hnlMinor(value:unknown,currency="HNL"){
@@ -3045,6 +3069,18 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       ]);
     }
 
+    const shipQuoteRoute=url.pathname.match(/^\/inquiries\/(\d+)\/shipping-choices$/);
+    if(shipQuoteRoute){
+      if(Bun.env.ENABLE_INQUIRY_SHIPPING_CHOICES!=="true")return html("Cotización no disponible",404);
+      const id=Number(shipQuoteRoute[1]);
+      if(req.method==="GET")return html(await shippingQuotePage(id,session));
+      if(req.method==="POST"){
+        const fd=await req.formData();if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+        const r=await api(`/v1/internal/inquiries/${id}/shipping-choices`,{method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:String(fd.get("key")||""),body:shippingQuoteForm(fd)});
+        if(!r.response?.ok)return html(r.response?.status===409?"La cotización o el destino cambiaron. Regresa y revisa la versión vigente.":"No se pudo registrar la cotización. Comprueba todos los datos verificados.",r.response?.status||502);
+        return redirect(`/inquiries/${id}/shipping-choices`);
+      }
+    }
     if(url.pathname==="/"&&req.method==="GET"){
       return html(await dashboard(url,session));
     }

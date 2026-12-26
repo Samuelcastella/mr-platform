@@ -68,19 +68,22 @@ http.createServer(async (req, res) => {
     if (upstreamPath.startsWith('/v1/internal/')) { res.writeHead(404, h); res.end('{"error":"not_found"}'); return; }
     const canRead = req.method === 'GET';
     const canSubmitRestock = req.method === 'POST' && upstreamPath === '/v1/restock/subscribe';
-    const canSubmitInquiry = req.method === 'POST' && (upstreamPath === '/v1/inquiries' || upstreamPath === '/v1/inquiries/more-units');
+    const canSubmitInquiry = req.method === 'POST' && (upstreamPath === '/v1/inquiries' || upstreamPath === '/v1/inquiries/more-units' || upstreamPath === '/v1/inquiries/more-units/delivery-quote');
+    const shippingChoicePath = /^\/v1\/inquiries\/\d+\/shipping-choices(?:\/(review|select))?$/.test(upstreamPath);
+    const canSubmitShippingChoice = req.method === 'POST' && /^\/v1\/inquiries\/\d+\/shipping-choices\/(review|select)$/.test(upstreamPath);
     const canSubmitEvent = req.method === 'POST' && upstreamPath === '/v1/events';
     const canSubmitOrder = req.method === 'POST' && (upstreamPath === '/v1/orders' || /^\/v1\/orders\/\d+\/(confirm|cancel)$/.test(upstreamPath));
     const canSubmitReturn = req.method === 'POST' && /^\/v1\/orders\/\d+\/(returns|cancellation-review(?:\/withdraw)?)$/.test(upstreamPath);
     const canSubmitCheckout = req.method === 'POST' && upstreamPath === '/v1/checkouts';
     const canSubmitFulfillment = req.method === 'POST' && upstreamPath === '/v1/fulfillments';
-    if (!canRead && !canSubmitRestock && !canSubmitInquiry && !canSubmitEvent && !canSubmitOrder && !canSubmitCheckout && !canSubmitFulfillment && !canSubmitReturn) { res.writeHead(405, { ...h, allow: 'GET, POST' }); res.end('{"error":"method_not_allowed"}'); return; }
+    if (!canRead && !canSubmitRestock && !canSubmitInquiry && !canSubmitEvent && !canSubmitOrder && !canSubmitCheckout && !canSubmitFulfillment && !canSubmitReturn && !canSubmitShippingChoice) { res.writeHead(405, { ...h, allow: 'GET, POST' }); res.end('{"error":"method_not_allowed"}'); return; }
     try {
       const headers = {};
+      if (shippingChoicePath && req.headers['x-inquiry-token']) headers['x-inquiry-token'] = String(req.headers['x-inquiry-token']).slice(0,128);
       let body;
-      if (canSubmitInquiry || canSubmitEvent || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) {
+      if (canSubmitInquiry || canSubmitEvent || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn || canSubmitShippingChoice) {
         headers['content-type'] = 'application/json';
-        if ((canSubmitInquiry || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn) && req.headers['idempotency-key']) headers['idempotency-key'] = String(req.headers['idempotency-key']).slice(0, 128);
+        if ((canSubmitInquiry || canSubmitOrder || canSubmitCheckout || canSubmitFulfillment || canSubmitReturn || canSubmitShippingChoice) && req.headers['idempotency-key']) headers['idempotency-key'] = String(req.headers['idempotency-key']).slice(0, 128);
         const chunks = [];
         let total = 0;
         const limit = (canSubmitOrder || canSubmitCheckout || canSubmitFulfillment) ? 32768 : 16384;
