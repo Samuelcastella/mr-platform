@@ -1,5 +1,5 @@
 import { workspaceScript } from "./workspace-script";
-import { recoveryPage, recoveryScript } from "./staff-recovery-page";
+import { recoveryPage, recoveryScript, recoveryUnavailablePage } from "./staff-recovery-page";
 import { catalogPhotoForm, photoBase64, photoPicker, photoScript } from "./catalog-photo-form";
 import { integrationBaseline } from "./integration-matrix";
 import { renderWorkspaceFlowMap } from "./workspace-flow-map";
@@ -107,6 +107,7 @@ async function api(
     csrf?:string;
     idempotencyKey?:string;
     body?:unknown;
+    signal?:AbortSignal;
   }={}
 ){
   if(!API_BASE) return {response:null,body:{error:"api_not_configured"} as any};
@@ -121,6 +122,7 @@ async function api(
       method:options.method||"GET",
       headers,
       body:options.body===undefined?undefined:JSON.stringify(options.body),
+      signal:options.signal,
       redirect:"manual"
     });
     const body=await response.json().catch(()=>({}));
@@ -280,8 +282,20 @@ function shell(content:string,session:Session){
 </style></head><body><div class="ws-layout"><aside class="ws-side" id="ws-side" aria-label="Navegación principal"><div class="ws-brand">MR עדולם<small>CONTROL CENTER · WORKSPACE</small></div><nav id="ws-nav"><section class="ws-group"><h2>GENERAL</h2><a href="/" class="ws-link" data-route="/">Inicio</a><a href="/workspace" class="ws-link" data-route="/workspace">Mapa operativo</a><a href="/work-queue" class="ws-link" data-route="/work-queue">Bandejas de trabajo</a><a href="/health-desk" class="ws-link" data-route="/health-desk">Health Desk</a><a href="/integration-matrix" class="ws-link" data-route="/integration-matrix">Integraciones</a></section><section class="ws-group"><h2>COMERCIO</h2><a href="/orders" class="ws-link" data-route="/orders">Pedidos</a>${cancelReviewLink(session)?'<a href="/cancellation-reviews" class="ws-link" data-route="/cancellation-reviews">Revisión de cancelaciones</a>':""}${webCashLink(session)?'<a href="/payments/web-pickup" class="ws-link" data-route="/payments/web-pickup">Cobros de retiro web</a>':""}<a href="/customers" class="ws-link" data-route="/customers">Clientes</a><a href="/catalog" class="ws-link" data-route="/catalog">Catálogo</a><a href="/credit" class="ws-link" data-route="/credit">Crédito</a><a href="/returns" class="ws-link" data-route="/returns">Devoluciones</a>${cashLogLink(session)?'<a href="/reports/cash-log" class="ws-link" data-route="/reports/cash-log">Consulta de caja</a>':""}</section><section class="ws-group"><h2>OPERACIONES</h2><a href="/inventory-adjustments" class="ws-link" data-route="/inventory-adjustments">Inventario</a><a href="/purchases" class="ws-link" data-route="/purchases">Compras</a><a href="/fulfillment" class="ws-link" data-route="/fulfillment">Entregas</a><a href="/traceability" class="ws-link" data-route="/traceability">Trazabilidad</a><a href="/quality-control" class="ws-link" data-route="/quality-control">Calidad</a></section><section class="ws-group"><h2>PROVEEDORES Y PRODUCCIÓN</h2><a href="/suppliers" class="ws-link" data-route="/suppliers">Proveedores</a><a href="/manufacturers" class="ws-link" data-route="/manufacturers">Fabricantes</a><a href="/product-specifications" class="ws-link" data-route="/product-specifications">Especificaciones</a><a href="/production" class="ws-link" data-route="/production">Producción</a><a href="/landed-cost" class="ws-link" data-route="/landed-cost">Costeo</a><a href="/vendor-review" class="ws-link" data-route="/vendor-review">Revisión</a><a href="/sourcing" class="ws-link" data-route="/sourcing">Sourcing</a><a href="/supplier-evaluations" class="ws-link" data-route="/supplier-evaluations">Evaluaciones</a></section><section class="ws-group"><h2>INTELIGENCIA</h2><a href="/product-intelligence" class="ws-link" data-route="/product-intelligence">Inteligencia</a><a href="/assortment-decisions" class="ws-link" data-route="/assortment-decisions">Decisiones</a><a href="/economic-readiness" class="ws-link" data-route="/economic-readiness">Políticas</a></section></nav></aside><div class="ws-main"><div class="ws-top"><a class="ws-skip" href="#main-content">Saltar al contenido</a><button class="ws-menu" type="button" aria-controls="ws-side" aria-expanded="false"">☰ Menú</button><input class="ws-search" type="search" placeholder="Buscar módulo…" aria-label="Buscar módulo" aria-controls="ws-nav""><span id="ws-search-status" role="status" aria-live="polite" class="ws-search-status"></span><span class="user">${esc(session.actor)}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(session.csrf)}"><button class="ghost">Salir</button></form></div><main class="wrap" id="main-content">${content}</main></div></div><script src="/assets/workspace.js" defer></script></body></html>`;
 }
 
+function recoveryOrigin() {
+  if (Bun.env.STAFF_RECOVERY_ENABLED !== "true") return null;
+  const raw = Bun.env.STAFF_RECOVERY_ORIGIN || "";
+  try {
+    const origin = new URL(raw);
+    const localQa = origin.protocol === "http:" && origin.hostname === "127.0.0.1";
+    if (origin.origin === raw && !origin.username && !origin.password &&
+        (origin.protocol === "https:" || localQa)) return raw;
+  } catch {}
+  return null;
+}
+
 function loginPage(message=""){
-  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso · MR עדולם</title><style>${css}</style></head><body><main class="login"><div class="eyebrow">Acceso privado</div><h1>MR עדולם Control Center</h1><p class="meta">Usa tu identidad individual de StaffUser. Las acciones quedan vinculadas a tu usuario y permisos.</p>${message?`<div class="notice">${esc(message)}</div>`:""}<form method="post" action="/login"><label>Correo<input type="email" name="email" autocomplete="username" required maxlength="254"></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label><button>Entrar</button></form></main></body></html>`;
+  return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acceso · MR עדולם</title><style>${css}</style></head><body><main class="login"><div class="eyebrow">Acceso privado</div><h1>MR עדולם Control Center</h1><p class="meta">Usa tu identidad individual de StaffUser. Las acciones quedan vinculadas a tu usuario y permisos.</p>${message?`<div class="notice">${esc(message)}</div>`:""}<form method="post" action="/login"><label>Correo<input type="email" name="email" autocomplete="username" required maxlength="254"></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label><button>Entrar</button></form><p class="meta"><strong>¿Olvidaste la contraseña?</strong> Solicita ayuda al responsable autorizado de MR עדולם desde tu correo registrado. No compartas tu contraseña ni códigos. ${recoveryOrigin()?"Si recibes un enlace de recuperación, ábrelo completo desde tu correo.":"El envío por correo no está habilitado en este panel."}</p></main></body></html>`;
 }
 
 function setupPage(){
@@ -2877,10 +2891,18 @@ Bun.serve({
     }
 
     if(url.pathname==="/recover-password"||url.pathname==="/recover-password.js"){
-      const origin = Bun.env.STAFF_RECOVERY_ORIGIN;
-      if(Bun.env.STAFF_RECOVERY_ENABLED!=="true"||!origin) return json({error:"not_found"},404);
+      const origin = recoveryOrigin();
+      if(!origin) return json({error:"not_found"},404);
       if(req.method==="GET"){
-        if(url.pathname==="/recover-password") return html(recoveryPage(css));
+        if(url.pathname==="/recover-password") {
+          // The API can be on an older version, disabled, or unavailable.
+          // No form or positive marker until both sides are prepared.
+          const readiness = await api("/v1/auth/recovery-ready",{signal:AbortSignal.timeout(3000)});
+          if(readiness.response?.status!==200 || readiness.body?.recoveryReady!==true) {
+            return html(recoveryUnavailablePage(css),503);
+          }
+          return html(recoveryPage(css),200,{"x-mr-staff-recovery-origin":origin});
+        }
         return new Response(recoveryScript,{headers:securityHeaders({
           "content-type":"text/javascript; charset=utf-8","cache-control":"no-store"
         })});
@@ -2897,7 +2919,7 @@ Bun.serve({
       const result=await api("/v1/auth/recover-password",{method:"POST",body:{
         token:body?.token,password:body?.password
       }});
-      if(result.response?.ok)return json({ok:true});
+      if(result.response?.status===200 && result.body?.ok===true)return json({ok:true});
       const status=result.response?.status===400?400:result.response?.status===429?429:503;
       return json({error:"recovery_unavailable"},status);
     }

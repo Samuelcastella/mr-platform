@@ -40,8 +40,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
-      - name: Mail adapter (fake fetch, no real email)
-        run: bun test services/catalog-api/test/staff-recovery-mail.test.ts
+      - name: Mail and Control Center readiness (loopback mock, no real email)
+        run: bun test services/catalog-api/test/staff-recovery-mail.test.ts services/catalog-api/test/staff-recovery-panel.test.ts
       - name: Disabled default and disposable recovery regression
         shell: bash
         run: |
@@ -55,6 +55,7 @@ jobs:
           curl -fsS "$API_BASE_URL/ready"
           curl -fsS "$CONTROL_CENTER_BASE/health"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API_BASE_URL/v1/auth/recover-password")" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$API_BASE_URL/v1/auth/recovery-ready")" = 404
           test "$(curl -s -o /dev/null -w '%{http_code}' "$CONTROL_CENTER_BASE/recover-password")" = 404
           kill "$API_PID" "$CC_PID"
           wait "$API_PID" "$CC_PID" 2>/dev/null || true

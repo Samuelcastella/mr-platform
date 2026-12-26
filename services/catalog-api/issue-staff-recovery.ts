@@ -1,7 +1,7 @@
 import { SQL } from "bun";
 import { writeAuditEvent } from "./auth";
 import { issueStaffRecovery } from "./staff-recovery";
-import { gmailRecoveryDelivery, recoveryMailSubject, recoveryMailText } from "./staff-recovery-mail";
+import { gmailRecoveryDelivery, recoveryMailSubject, recoveryMailText, assertRecoveryPanelReady } from "./staff-recovery-mail";
 
 // Operator-only job. The runtime environment and sending identity must already
 // be approved. No token, link, recipient or provider body is printed.
@@ -33,6 +33,9 @@ async function readGmailAccessToken() {
 }
 
 try {
+  // Do not create or invalidate a recovery token until the fixed public panel
+  // explicitly acknowledges readiness (including its upstream API).
+  await assertRecoveryPanelReady(env.STAFF_RECOVERY_ORIGIN!);
   const delivery = provider === "gmail"
     ? gmailRecoveryDelivery(env.STAFF_RECOVERY_MAIL_FROM!, await readGmailAccessToken())
     : async (recipient: string, link: string) => {
