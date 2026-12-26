@@ -126,6 +126,20 @@ normalized_value is indexed for lookup but not globally unique.
 
 MR must not automatically merge two customers because they share a phone/email.
 
+### Contact and address privacy acceptance (2026-12-24)
+
+- Contact/address mutation routes must authenticate and authorize (including
+  CSRF for cookie sessions) before reading any contact or address identifier.
+  Requests without access must not distinguish existing and nonexistent IDs.
+- A verified contact's `verified_at` applies to the exact normalized
+  destination and channel type that was verified. Changing either clears
+  verification; an ordinary formatting or label change with unchanged
+  normalized destination and channel does not clear it.
+- Verification is not granted by editing a contact. No messaging or
+  marketing consent is implied or sent as part of these changes.
+- Regression uses fictitious contact and address records in a disposable DB.
+
+
 ## 6. Addresses
 
 CustomerAddress:

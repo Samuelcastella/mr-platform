@@ -2105,6 +2105,14 @@ async function productIntelligencePage(url:URL,session:Session){
   const products:any[]=Array.isArray(result.body?.products)?result.body.products:[];
   const categories:any[]=Array.isArray(result.body?.categories)?result.body.categories:[];
   const missing:any[]=Array.isArray(result.body?.missingDemand)?result.body.missingDemand:[];
+  const hasMonetaryEvidence=result.body?.methodology?.fxConversionApplied===false;
+  const hasCostEvidence=(row:any)=>hasMonetaryEvidence&&
+    typeof row?.costCurrencyMismatchUnits==="number"&&typeof row?.costUnverifiedUnits==="number";
+  const coverage=(row:any)=>hasCostEvidence(row)&&typeof row.costCoveragePct==="number"
+    ?row.costCoveragePct.toFixed(1)+"%":"Sin verificar";
+  const currencyMismatch=(row:any)=>hasCostEvidence(row)?Number(row.costCurrencyMismatchUnits):"—";
+  const unverifiedCost=(row:any)=>hasCostEvidence(row)?Number(row.costUnverifiedUnits):"—";
+
 
   const money=(value:any)=>{
     const entries=Object.entries(value&&typeof value==="object"?value:{});
@@ -2124,8 +2132,9 @@ async function productIntelligencePage(url:URL,session:Session){
         '<div class="metric"><span>Señales demanda</span><b>'+Number(p.demandSignals||0)+'</b></div>'+
       '</div>'+
       '<div class="meta" style="margin-top:12px">Ownership histórico: MR '+Number(mix.mrOwnedUnits||0)+' · terceros '+Number(mix.thirdPartyUnits||0)+' · sin clasificar '+Number(mix.unclassifiedUnits||0)+'</div>'+
-      '<div class="meta">Interés reposición '+Number(p.restockInterest||0)+' · solicitudes vinculadas '+Number(p.productRequests||0)+' · cobertura de costo '+Number(p.costCoveragePct||0).toFixed(1)+'%</div>'+
-      '<div class="meta">Margen bruto proxy conocido: '+money(p.knownGrossMarginProxyByCurrency)+'</div>'+
+      '<div class="meta">Interés reposición '+Number(p.restockInterest||0)+' · solicitudes vinculadas '+Number(p.productRequests||0)+' · cobertura de costo '+coverage(p)+'</div>'+
+      '<div class="meta">Margen bruto proxy conocido: '+(hasCostEvidence(p)?money(p.knownGrossMarginProxyByCurrency):'Sin verificar')+'</div>'+
+      '<div class="meta">Costos excluidos: moneda distinta '+currencyMismatch(p)+' · no verificables '+unverifiedCost(p)+' unidades</div>'+
       (p.productId?'<div style="margin-top:12px"><a class="ghost" href="/assortment-decisions?productId='+Number(p.productId)+'" style="display:inline-flex;text-decoration:none;border-radius:999px;padding:10px 13px;font-weight:900">Registrar decisión</a></div>':'')+
       '</article>';
   }).join(""):'<div class="panel empty">Aún no hay actividad suficiente en esta ventana.</div>';
@@ -2134,7 +2143,7 @@ async function productIntelligencePage(url:URL,session:Session){
     '<article class="item"><div class="item-head"><div><div class="eyebrow">#'+(index+1)+'</div><h3>'+esc(x.category)+'</h3>'+
     '<div class="meta">'+Number(x.productsWithActivity||0)+' productos con señal · venta completada '+money(x.completedGrossByCurrency)+'</div></div>'+
     '<span class="pill">'+Number(x.completedUnits||0)+' unidades</span></div>'+
-    '<div class="meta">Devueltas '+Number(x.returnedUnits||0)+' · stock '+Number(x.currentAvailableUnits||0)+' · demanda '+Number(x.demandSignals||0)+' · cobertura de costo '+Number(x.costCoveragePct||0).toFixed(1)+'%</div>'+
+    '<div class="meta">Devueltas '+Number(x.returnedUnits||0)+' · stock '+Number(x.currentAvailableUnits||0)+' · demanda '+Number(x.demandSignals||0)+' · cobertura de costo '+coverage(x)+'</div>'+
     '<div style="margin-top:12px"><a class="ghost" href="/assortment-decisions?category='+encodeURIComponent(String(x.category||""))+'" style="display:inline-flex;text-decoration:none;border-radius:999px;padding:10px 13px;font-weight:900">Registrar decisión</a></div></article>'
   ).join(""):'<div class="panel empty">Sin categorías con actividad.</div>';
 
@@ -2150,12 +2159,15 @@ async function productIntelligencePage(url:URL,session:Session){
     '<div class="eyebrow">Decisiones de surtido</div><h1>Inteligencia de producto</h1>'+
     '<p class="meta">Señales observables para decidir qué seguir probando, comprar directamente o estudiar para marca propia. No existe score automático ni recomendación de inversión.</p>'+
     filters+
-    '<div class="notice">El “margen bruto proxy” usa precio de línea menos cost basis histórico conocido. No incluye todas las asignaciones, impuestos, fees o costos operativos y no es utilidad contable.</div>'+
+    '<div class="notice">El “margen bruto proxy” sólo usa costos históricos verificables en la misma moneda de venta. Los costos en otra moneda o sin evidencia no se incluyen ni se convierten. No incluye todas las asignaciones, impuestos, comisiones o costos operativos y no es utilidad contable.</div>'+
+    (!hasMonetaryEvidence?'<div class="notice">La versión actual de la API todavía no informa evidencia monetaria verificable. Se ocultan los márgenes y cobertura para evitar cifras incorrectas.</div>':'')+
     '<section class="grid" style="margin-bottom:22px">'+
       '<div class="metric"><span>Órdenes completadas</span><b>'+Number(summary.completedOrders||0)+'</b></div>'+
       '<div class="metric"><span>Unidades completadas</span><b>'+Number(summary.completedUnits||0)+'</b></div>'+
       '<div class="metric"><span>Unidades devueltas</span><b>'+Number(summary.returnedUnits||0)+'</b></div>'+
-      '<div class="metric"><span>Cobertura de costo</span><b>'+Number(summary.costCoveragePct||0).toFixed(1)+'%</b></div>'+
+      '<div class="metric"><span>Cobertura de costo</span><b>'+coverage(summary)+'</b></div>'+
+      '<div class="metric"><span>Costos en moneda distinta (unidades)</span><b>'+currencyMismatch(summary)+'</b></div>'+
+      '<div class="metric"><span>Costos no verificables (unidades)</span><b>'+unverifiedCost(summary)+'</b></div>'+
     '</section>'+
     '<section style="margin-bottom:28px"><h2>Productos</h2><div class="queue">'+productCards+'</div></section>'+
     '<section style="margin-bottom:28px"><h2>Categorías</h2><div class="queue">'+categoryCards+'</div></section>'+
