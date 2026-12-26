@@ -11,3 +11,11 @@ The owner retested on physical iPhone 2026-12-26 and confirmed the new minus/plu
 - No changes to backend, data, pricing, shipping, orders or activation flags. Separate candidate; no deployment pending owner approval.
 
 The previous test-only #188 strengthened synchronization to wait for stable frames and sustained 180px travel. This candidate retains that test strength and changes expectations to permanently in-flow navigation on the inquiry screen, since the user reported the keyboard-dependent layout still failed on device.
+
+## Selector adaptativo de región (feedback iPhone)
+- Honduras: desplegable nativo con sus 18 departamentos; Estados Unidos: 50 estados y Distrito de Columbia; otros países mantienen región de texto libre.
+- El dato sigue siendo opcional y conserva el contrato de nombres del API. Cambiar país limpia la región y la ciudad anteriores. Ocultar y reabrir la consulta conserva la selección; no envía ni cotiza automáticamente.
+- La ciudad o municipio sigue siendo un campo libre. No implica cobertura ni tarifas ni guarda direcciones personales.
+- Localidades: los 298 municipios se extrajeron de las 18 hojas oficiales de INE Honduras, https://ine.gob.hn/2024/12/03/territorio/ (adjuntos 9635–9652). Estados Unidos: Gazetteer 2026, https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.2026.html, archivo nacional de places, 50 estados y DC. Catálogo de localidades censales, no directorio de direcciones postales. Opción Otra localidad y escritura libre para localidades ausentes o fallos de carga. El archivo se obtiene del propio sitio, no se envía destino a terceros.
+- Paquetería: preferencia opcional de UPS, FedEx, DHL, servicio postal u otra escrita; no equivale a un proveedor contratado o habilitado ni a una tarifa. La selección se conserva como nombre en el mismo contrato API.
+- Listas extensas: búsqueda opcional por nombre (insensible a mayúsculas y acentos) junto al selector nativo; conserva la opción elegida, sin seleccionar automáticamente. El país de contacto se rotula aparte y los detalles incluyen un ejemplo de fecha/alternativas, sin dirección exacta.
