@@ -1,6 +1,6 @@
 # M04 / P1 — Revisar destino antes de confirmar y gestionar correcciones
 
-**Estado:** candidato de revisión para la interfaz de compra. Corrección posterior al pedido: diseño pendiente de aprobación operativa.
+**Estado:** revisión de dirección antes de ordenar publicada anteriormente; candidato posterior al pedido de solicitud/pausa/revisión, no habilitado. Aplicación del nuevo destino pendiente de política y confirmación operativa.
 **Base de auditoría:** main `167087a61c996580de0fbc2a59f6db03728f5d2e`. No datos, pedidos, pagos, fotografías, direcciones ni despliegues reales modificados.
 
 ## Hallazgos LOM
@@ -24,7 +24,7 @@
 - Volver/recargar antes de confirmar requiere nueva aceptación. Dirección obligatoria y límites válidos; cotización ausente/error bloquea entrega a domicilio. El formulario no considera suficiente que el cliente simplemente escriba algo si falta otro campo obligatorio.
 - Reanudar un intento anterior conserva su fingerprint, idempotencia y destino. Diferencia de tarifa exige reconfirmación de total; pago no se inicia automáticamente.
 
-## Diseño posterior a la creación del pedido (no implementado ni autorizado)
+## Diseño objetivo posterior a la creación del pedido (aplicación del destino no implementada ni autorizada)
 
 ### Flujo recomendado: solicitar revisión, no cambiar automáticamente
 
@@ -43,3 +43,22 @@
 - Carrera despacho/solicitud; resubmisión; expiración/cancelación concurrente; estado terminal/no-show; propiedad incorrecta y transición directa.
 - Cotización inexistente, diferencia de precio/ETA/servicio, pago ya registrado, reconfirmación caduca: no cambiar destino ni importe.
 - Rechazo/retiro seguro, historial mínimo, escape de caracteres, accesibilidad en iPhone. Sin uso de PII real. Validación real posterior sólo con pedido controlado autorizado.
+
+## Candidato posterior al pedido: solicitud y pausa, sin aplicación de destino
+
+**Estado:** código candidato / pruebas DEMO; no publicado ni habilitado. `ENABLE_WEB_ADDRESS_REVIEW=true` habilita nuevas solicitudes; por defecto está apagado. El bloqueo de una solicitud ya persistida no depende de la bandera. Antes de habilitar, desplegar todos los componentes y evitar volver a APIs antiguas que desconozcan la pausa.
+
+- Cliente: token del pedido WEB exacto, entrega LOCAL_DELIVERY/COURIER, estados CONFIRMED/PENDING, PROCESSING/PREPARING o READY/READY; una solicitud activa por orden. Dirección original, cotización y propuesta son snapshots durables; versión e historial append-only; las claves rechazadas por conflicto no pueden reabrir una revisión tras su cierre.
+- Orden de bloqueos Order → Fulfillment; mientras exista revisión activa se rechazan cambios de estado, despacho, entrega y solicitud contradictoria de cancelación. El formulario de cancelación sigue separado. Retirar la solicitud exige que el titular confirme que puede recibir en dirección original; rechazar exige verificación de esa dirección con el titular por un operador autorizado. Ningún contacto se envía automáticamente.
+- Cola de ubicación, permiso granular `fulfillment.address_review` más `orders.read` y `fulfillment.read`, sesión individual + CSRF. Solo roles administrativos/gerenciales preexistentes obtienen el nuevo permiso con sus alcances actuales; no se modifica su alcance. Cola sin direcciones y sin PII; detalle por ID autorizado. Auditoría y eventos de estado no replican dirección ni token.
+- Revisión recalcula la tarifa, moneda, proveedor, plazo y servicio vigente del departamento. Si falta o difiere, marca NEEDS_CUSTOMER_RECONFIRMATION, conserva pausa y destino. Si coincide, REVIEWING, sin afirmar validación del domicilio. No hay ruta de aplicación de dirección; incluso una cotización idéntica necesita política comercial y confirmación explícita futura. No se actualizan destino, inventario, pago, total ni envío. No se llama proveedor externo.
+- Pendiente antes de activar: retención y acceso a direcciones, aceptación de reglas, flujo de propuesta/reconfirmación y aplicación transaccional exacta para las correcciones que sí se autorizan. Si el cliente realmente no puede recibir en dirección original, no debe retirarse/rechazarse la solicitud para forzar el despacho; mantener pausa y negociar resolución autorizada.
+
+### Evidencia local DEMO
+
+- Bun 1.5.0, PostgreSQL 18.7 aislado TCP 127.0.0.1; ejecución independiente con nueva base para cada caso; navegador Chromium móvil 320/390/1280.
+- `scripts/qa/address-review-local.ts`: contrato/token ajeno y propio, retiro excluido, conflicto de cancelación en ambas direcciones, idempotencia concurrente, clave conflictiva no reabre después de cierre, ubicación y rol/CSRF, cola sin datos de dirección, revisión de precio igual/cambiado, carrera con despacho, rechazo tras verificación explícita del destino original, historial y conciliación sin cambio de pago/precio/stock. OK.
+- `scripts/qa/address-review-browser.cjs`: entrada desde Mis pedidos, dirección registrada, formulario, envío por proxy, pérdida de respuesta tras commit, recarga, escape de texto, retiro explícito, sin dirección en localStorage, sin desbordamiento. OK. La prueba detectó y se corrigió el bloqueo HTTP 405 del proxy durante desarrollo.
+- Bandera desactivada: nuevas solicitudes no permitidas y transición normal posible. OK.
+- Regresión `scripts/qa/cancellation-review-local.ts`: solicitud, retiro, permisos, carrera, conciliación y navegación móvil: OK.
+- CI configurado para repetir en PostgreSQL 18 + WebKit; pendiente de ejecución en GitHub. iPhone físico y política comercial pendientes.

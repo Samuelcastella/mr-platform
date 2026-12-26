@@ -77,6 +77,7 @@ const PERMISSIONS: Record<string, string> = {
   "payments.confirm_manual": "Confirm manual/offline payments",
   "payments.refund": "Issue refunds",
   "fulfillment.read": "Read fulfillment",
+  "fulfillment.address_review": "Review customer destination correction requests",
   "fulfillment.prepare": "Prepare fulfillment",
   "fulfillment.dispatch": "Dispatch fulfillment",
   "fulfillment.deliver": "Confirm delivery",

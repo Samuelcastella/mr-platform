@@ -12,6 +12,7 @@ import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
 import { parseReservationLocation, resolveReservationLocation } from "./reservation-location";
 import { handlePhonePickup } from "./phone-pickup";
+import { ensureAddressReviewSchema,handleAddressReview } from "./address-review";
 import { ensureCancellationReviewSchema, handleCancellationReview } from "./cancellation-review";
 import { ensureWebPickupCashSchema, handleWebPickupCash } from "./web-pickup-cash";
 import { ensureCheckoutSchema, handleCheckout } from "./checkout";
@@ -186,6 +187,7 @@ await ensureFulfillmentSchema(db);
 await ensureAuthSchema(db);
 await ensureMoreUnitsInquirySchema(db);
 await ensureCancellationReviewSchema(db);
+await ensureAddressReviewSchema(db);
 await ensureWebPickupCashSchema(db);
 await ensurePaymentExceptionReviewSchema(db);
 await ensureGatewayStatusObservationSchema(db);
@@ -395,6 +397,9 @@ const server=Bun.serve({
         LIMIT 100`;
       return json({ data: rows, locationId });
     }
+
+    const addressReviewResponse=await handleAddressReview(req,url,db);
+    if(addressReviewResponse)return addressReviewResponse;
 
     const cancellationReviewResponse=await handleCancellationReview(req,url,db);
     if(cancellationReviewResponse)return cancellationReviewResponse;
