@@ -437,7 +437,7 @@ const server=Bun.serve({
     const internalResponse = await handleInternal(req, url, db, clean);
     if (internalResponse) return internalResponse;
 
-    if ((url.pathname === "/v1/inquiries" || url.pathname === "/v1/inquiries/more-units") && req.method === "POST") {
+    if ((url.pathname === "/v1/inquiries" || url.pathname === "/v1/inquiries/more-units" || url.pathname === "/v1/inquiries/more-units/delivery-quote") && req.method === "POST") {
       const length = Number(req.headers.get("content-length") || 0);
       if (length > 16384) return json({ error: "payload_too_large" }, 413);
 
@@ -468,8 +468,9 @@ const server=Bun.serve({
       if (contact.length < 4) return json({ error: "contact_required" }, 400);
       if (countryCode && !/^[A-Z]{2}$/.test(countryCode)) return json({ error: "invalid_country" }, 400);
 
-      if (url.pathname === "/v1/inquiries/more-units") {
-        return submitMoreUnitsInquiry(req, db, {kind,name,contact,countryCode,productId,message}, body.moreUnits);
+      if (body.deliveryIntent !== undefined) return json({error:"use_delivery_quote_endpoint"},400);
+      if (url.pathname === "/v1/inquiries/more-units" || url.pathname === "/v1/inquiries/more-units/delivery-quote") {
+        return submitMoreUnitsInquiry(req, db, {kind,name,contact,countryCode,productId,message}, body.moreUnits,url.pathname.endsWith("/delivery-quote"));
       }
       if (body.moreUnits !== undefined) return json({error:"use_quantity_request_endpoint"},400);
       const publicToken = crypto.randomUUID();
@@ -543,7 +544,7 @@ const server=Bun.serve({
       return json({ ok: true }, 201);
     }
 
-    if (url.pathname === "/v1/inquiries" || url.pathname === "/v1/inquiries/more-units" || url.pathname === "/v1/events") {
+    if (url.pathname === "/v1/inquiries" || url.pathname === "/v1/inquiries/more-units" || url.pathname === "/v1/inquiries/more-units/delivery-quote" || url.pathname === "/v1/events") {
       return json({ error: "method_not_allowed" }, 405);
     }
 

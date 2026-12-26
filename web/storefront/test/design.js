@@ -15,6 +15,10 @@ const nav = ['#/', '#/catalog', '#/brand'].map(href => ({
   setAttribute(key, value) { this.attrs[key] = value; }, removeAttribute(key) { delete this.attrs[key]; },
 }));
 const document = {
+  // This VM suite models the desktop (no mobile keyboard); actual mobile
+  // chrome lifecycle is tested in Chromium and WebKit by the browser fixture.
+  documentElement: { clientWidth: 1280, classList: { add() {}, remove() {}, contains() { return false; } } },
+  activeElement: null, addEventListener() {},
   querySelector(selector) { return selector === '#searchInput' ? input : null; },
   querySelectorAll(selector) { return selector === 'nav a' ? nav : []; },
   getElementById(id) { return id === 'status' ? statusNode : null; },
@@ -22,7 +26,7 @@ const document = {
 const context = vm.createContext({
   console, URL, Intl, TextEncoder, document, app, location: { hash: '#/catalog', origin: 'https://example.com' },
   sessionStorage: storage(), localStorage: storage(),
-  window: { scrollTo() {}, setTimeout() {} },
+  window: { innerHeight: 900, matchMedia() { return { matches: false }; }, addEventListener() {}, scrollTo() {}, setTimeout() {} },
   setTimeout() {}, clearTimeout() {}, addEventListener() {}, removeEventListener() {},
   fetch: async () => ({ ok: false }), crypto: require('node:crypto').webcrypto,
 });
