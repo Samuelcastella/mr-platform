@@ -46,3 +46,7 @@ jobs:
           echo 'NODE_PATH=/tmp/mr-more-qa/node_modules' >> "$GITHUB_ENV"
       - name: Verify more units inquiry on actual storefront and Control Center
         run: bun --no-env-file run scripts/qa/more-units-local.ts
+      - name: Verify destination inquiry (separate disposable DB, no commerce writes)
+        env:
+          PGDATABASE: mr_destination_intent_demo
+        run: bun --no-env-file run scripts/qa/destination-intent-local.ts

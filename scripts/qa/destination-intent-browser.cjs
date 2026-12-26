@@ -1,0 +1,49 @@
+const assert=require('node:assert/strict');
+const {chromium}=require('playwright');
+(async()=>{
+ const base=process.env.MR_DEST_STOREFRONT,product=Number(process.env.MR_DEST_PRODUCT),variant=Number(process.env.MR_DEST_VARIANT);
+ assert(base==='http://127.0.0.1:37922'&&product>0&&variant>0,'DEMO only');
+ const browser=await chromium.launch({headless:true,...(process.env.MR_QA_CHROMIUM_PATH?{executablePath:process.env.MR_QA_CHROMIUM_PATH}:{}),args:['--no-sandbox']});
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const posts=[];page.on('request',r=>{if(r.method()==='POST')posts.push({url:r.url(),key:r.headers()['idempotency-key'],body:r.postDataJSON()})});
+  await page.route('**/*',r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
+  const endpoint='**/api/v1/inquiries/more-units/delivery-quote';
+  async function fill(contact,country,region,city){
+   await page.goto(base+'/#/product/c'+product);await page.locator('[data-variant-id="'+variant+'"]').click();
+   await page.getByRole('button',{name:'Solicitar más unidades',exact:true}).click();
+   const f=page.locator('#moreUnitsForm');await f.waitFor();await page.waitForTimeout(100);
+   await f.locator('[name=variantId]').selectOption(String(variant));await f.locator('[name=totalQuantity]').fill('4');
+   await f.locator('[name=name]').fill('Cliente DEMO destino');await f.locator('[name=contact]').fill('destino@example.test');
+   await f.locator('[name=countryCode]').selectOption(contact);
+   assert.equal(await f.locator('[name=destinationCity]').isVisible(),false);
+   await f.locator('[name=deliveryMode]').selectOption('delivery_quote');
+   await f.locator('[name=destinationCountryCode]').selectOption('OTHER');
+   assert(await f.locator('[name=destinationCountryName]').isVisible());
+   assert.equal(await f.locator('[name=destinationCountryName]').getAttribute('required'),'');
+   await f.locator('[name=destinationCountryName]').fill('País DEMO alterno');
+   await f.locator('[name=destinationCountryCode]').selectOption(country);
+   assert.equal(await f.locator('[name=destinationCountryName]').isVisible(),false);
+   assert(await f.locator('[name=destinationCountryName]').isDisabled());
+   await f.locator('[name=destinationRegion]').fill(region);await f.locator('[name=destinationCity]').fill(city);await f.locator('[name=preferredCarrier]').fill('Paquetería DEMO');await f.locator('[name=preferredMode]').selectOption(country==='HN'?'CONSOLIDATED':'EXPRESS');
+   await f.locator('[name=contactConsent]').check();assert(await f.evaluate(x=>x.checkValidity()));
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));return f;
+  }
+  let f=await fill('US','HN','Cortés','Puerto Cortés');
+  assert.equal(posts.filter(x=>x.url.includes('/inquiries/')).length,0,'no inquiry before confirm');
+  const old=async r=>r.fulfill({status:200,contentType:'application/json',body:JSON.stringify({service:'legacy API',endpoints:[]})});
+  await page.route(endpoint,old);await f.getByRole('button',{name:'Enviar solicitud'}).click();await page.getByText('No pudimos confirmar el envío.',{exact:false}).waitFor();
+  assert.equal(await page.getByText('Solicitud #',{exact:false}).count(),0,'legacy discovery no success');await page.unroute(endpoint,old);
+  await f.getByRole('button',{name:'Enviar solicitud'}).click();await page.getByText('Respuesta pendiente. No se hizo un pedido, cobro ni reserva.',{exact:false}).waitFor();
+  const sent=posts.filter(x=>x.url.endsWith('/delivery-quote'));assert.equal(sent.length,2);assert.equal(sent[0].key,sent[1].key);
+  assert.deepEqual(sent[1].body.moreUnits.deliveryIntent,{kind:'delivery_quote',countryCode:'HN',countryName:'Honduras',region:'Cortés',city:'Puerto Cortés',preferredCarrier:'Paquetería DEMO',preferredMode:'CONSOLIDATED'});
+  assert.equal(sent[1].body.countryCode,'US');
+  await page.goto(base+'/#/requests');await page.getByText('Destino de entrega solicitado',{exact:false}).waitFor();await page.getByText('Puerto Cortés',{exact:false}).waitFor();await page.getByText('Envío por cotizar',{exact:false}).waitFor();await page.getByText('Modalidad preferida (sin confirmar): Consolidada',{exact:false}).waitFor();
+  const storage=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}));assert(!storage.includes('Puerto Cortés')&&!storage.includes('destino@example.test')&&!storage.includes('Paquetería DEMO')&&!storage.includes('CONSOLIDATED'),'no destination/contact in browser storage');
+  await page.setViewportSize({width:320,height:720});f=await fill('HN','US','Texas','San Antonio');await f.getByRole('button',{name:'Enviar solicitud'}).click();await page.getByText('Respuesta pendiente. No se hizo un pedido, cobro ni reserva.',{exact:false}).waitFor();
+  await page.goto(base+'/#/requests');await page.getByText('San Antonio',{exact:false}).waitFor();await page.getByText('Modalidad preferida (sin confirmar): Exprés',{exact:false}).waitFor();
+  assert(posts.every(x=>/\/api\/v1\/(inquiries\/more-units\/delivery-quote|events)$/.test(x.url)),'no order/payment/fulfillment POST');
+  const telemetry=JSON.stringify(posts.filter(x=>x.url.endsWith('/events')));assert(!telemetry.includes('Puerto Cortés')&&!telemetry.includes('Paquetería DEMO')&&!telemetry.includes('CONSOLIDATED'),'no destination/carrier/mode in telemetry');
+  console.log('PASS Chromium 320/390: independent contact/destination both directions, false legacy 200 fails closed, same key, verified pending quote, no destination in storage, no commerce POST.');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
