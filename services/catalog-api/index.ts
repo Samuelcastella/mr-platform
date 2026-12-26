@@ -1,4 +1,4 @@
-import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,sweepPickupHolds} from "./pickup-holds";
+import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,pickupHoldPolicyForLocation,sweepPickupHolds} from "./pickup-holds";
 import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry, decodeMoreUnits } from "./more-units-inquiries";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
@@ -393,7 +393,7 @@ const server=Bun.serve({
         GROUP BY p.id
         ORDER BY p.id DESC
         LIMIT 100`;
-      return json({ data: rows, locationId });
+      return json({ data: rows, locationId, pickupHoldPolicy:pickupHoldPolicyForLocation(locationId) });
     }
 
     const cancellationReviewResponse=await handleCancellationReview(req,url,db);

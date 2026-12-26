@@ -540,6 +540,18 @@ const HN_DEPARTMENTS=['Atlántida','Choluteca','Colón','Comayagua','Copán','Co
 function paymentLabel(v){return ({CASH:'Efectivo',BANK_TRANSFER:'Transferencia bancaria',CASH_ON_DELIVERY:'Pago contra entrega'})[v]||v}
 function deliveryQuote(){try{return JSON.parse(sessionStorage.mrDeliveryQuote||'null')}catch{return null}}
 let deliveryQuoteVersion=0;
+let catalogPickupHoldPolicy=null;
+function validatePickupHoldPolicy(p,locationId){
+ return p&&p.version===1&&Number.isSafeInteger(locationId)&&locationId>0&&p.locationId===locationId&&Number.isSafeInteger(p.durationMinutes)&&p.durationMinutes>0&&p.durationMinutes<=525600?{version:1,locationId,durationMinutes:p.durationMinutes}:null;
+}
+function pickupHoldTerms(d){
+ const p=d?.fulfillmentType==='STORE_PICKUP'&&d.payment==='CASH'?catalogPickupHoldPolicy:null;
+ return p?{...p,accepted:true}:null
+}
+function pickupHoldDisclosure(c){
+ if(!c)return '';
+ return '<div class="delivery delivery-review" aria-label="Plazo de retiro"><b>Plazo de retiro sin pago</b><p>La reserva podrá vencer '+c.durationMinutes+' minutos transcurridos después de que el pedido esté listo, si no se registra el pago ni el retiro. Confirma el horario de la tienda antes de salir. Si el plazo vigente o la ubicación no coinciden con lo que aceptaste, este plazo no se aplicará automáticamente.</p></div>'
+}
 const pickupQuote=()=>({type:'STORE_PICKUP',department:null,provider:'MR',shippingMinor:0,currency:'HNL',etaMinDays:0,etaMaxDays:0,quoteRequired:false});
 function validQuote(q,department){return !!q&&!q.quoteRequired&&q.department===department&&['COURIER','LOCAL_DELIVERY'].includes(q.type)&&q.currency==='HNL'&&[q.shippingMinor,q.etaMinDays,q.etaMaxDays].every(n=>Number.isSafeInteger(n)&&n>=0)&&q.etaMaxDays>=q.etaMinDays}
 function updateReviewButton(){let b=document.querySelector('#reviewCheckoutButton');if(!b)return;let home=document.querySelector('#delivery')?.value==='Entrega a domicilio';b.disabled=home&&!validQuote(deliveryQuote(),document.querySelector('#department')?.value)}
@@ -657,16 +669,17 @@ function reviewView(){
  if(!cartReady())return '<div class="panel empty"><h2>Revisa tu carrito</h2><p>Una variante está agotada o sin seleccionar.</p><button class="primary" onclick="go(\'cart\')">Elegir variantes</button></div>';
  if(!d.reviewed||!validCheckoutDestination(d))return '<div class="panel"><h2>Revisa nuevamente la entrega</h2><button class="small" onclick="editCheckoutDetails()">Editar datos y entrega</button></div>';
  const subtotalNow=cartSubtotalMinor();
- d.reviewed=reviewedDelivery(d.deliveryQuote,subtotalNow+d.deliveryQuote.shippingMinor,subtotalNow);sessionStorage.mrCheckout=JSON.stringify(d);
+ d.reviewed=reviewedDelivery(d.deliveryQuote,subtotalNow+d.deliveryQuote.shippingMinor,subtotalNow);d.pickupHoldConsent=pickupHoldTerms(d);sessionStorage.mrCheckout=JSON.stringify(d);
  let estimate=0,lines=c.map(x=>{let p=products.find(y=>y.id===x.id),v=variantFor(p,x),unit=linePrice(x);estimate+=unit*x.q;return `<div class="row cart-line"><div class="cart-product"><img class="cart-thumb" src="${p.image?productImageURL(p.image):'/assets/monogram.svg'}" alt="${escapeHTML(p.name)}"><div class="cart-product-info"><b>${escapeHTML(p.name)}</b><p>${escapeHTML(variantLabel(v))} × ${x.q}</p>${p.publicDescription?`<p class="cart-description">${escapeHTML(p.publicDescription)}</p>`:''}</div></div><b>${money(unit*x.q,v.currency||p.currency)}</b></div>`}).join(''),q=d.deliveryQuote||{};
  return `<section class="panel"><div class="eyebrow">Revisión</div><h2>Confirma tu pedido</h2>${quickPurchaseNotice()}
  <p><b>${escapeHTML(d.name)}</b> · ${escapeHTML(d.phone)}</p>
  ${deliverySummary(d)}
+ ${pickupHoldDisclosure(d.pickupHoldConsent)}
  <p><b>Pago:</b> ${escapeHTML(paymentLabel(d.payment))}</p>
  ${d.delivery==='Entrega a domicilio'?`<p><b>Envío configurado:</b> ${money(q.shippingMinor/100,q.currency)} · ${q.etaMinDays}–${q.etaMaxDays} días estimados</p>`:''}
  ${d.payment==='BANK_TRANSFER'&&d.transferReference?'<p><b>Referencia informada:</b> '+escapeHTML(d.transferReference)+' <small>(pendiente de verificación)</small></p>':''}
  ${lines}<div class="checkout"><div><div class="meta">Productos: ${money(d.reviewed.subtotalMinor/100)} · Envío: ${money(d.reviewed.shippingMinor/100)}</div><h2>Total a confirmar: ${money(d.reviewed.totalMinor/100)}</h2><p>Si el total o la entrega cambia al verificar el pedido, te pediremos una nueva confirmación.</p></div>
- </div><label class="delivery-review-check" for="deliveryReviewConfirm"><input type="checkbox" id="deliveryReviewConfirm" onchange="updateConfirmOrderButton()">${d.delivery==='Entrega a domicilio'?'Confirmo que revisé la modalidad y que los datos de entrega son correctos.':'Confirmo que elegí retiro en tienda, no entrega a domicilio.'}</label>
+ </div><label class="delivery-review-check" for="deliveryReviewConfirm"><input type="checkbox" id="deliveryReviewConfirm" onchange="updateConfirmOrderButton()">${d.delivery==='Entrega a domicilio'?'Confirmo que revisé la modalidad y que los datos de entrega son correctos.':(d.pickupHoldConsent?'Confirmo que elegí retiro en tienda y acepto el plazo de retiro sin pago indicado.':'Confirmo que elegí retiro en tienda, no entrega a domicilio.')}</label>
  <div class="product-actions"><button type="button" class="small" onclick="editCheckoutDetails()">Editar datos y entrega</button>
  <button type="button" id="confirmOrderButton" class="primary" style="background:#111;color:#fff" disabled onclick="confirmOrder()">Confirmar pedido</button></div></section>`;
 }
@@ -730,7 +743,7 @@ function blockPendingCartEdit(){
 }
 function orderPayload(d,items){return {channel:'WEB',customer:{name:d.name||null,phone:d.phone||null},items}}
 function fulfillmentPayload(d,o){return {orderId:o.id,orderToken:o.token,type:d.fulfillmentType||'STORE_PICKUP',department:d.department||null,municipality:d.municipality||null,addressLine:d.address||null,addressReference:d.reference||null,recipientName:d.name||null,recipientPhone:d.phone||null}}
-function checkoutPayload(d,o){return {orderId:o.id,orderToken:o.token,paymentMethod:d.payment,evidence:{reference:d.transferReference||null,note:d.transferNote||null}}}
+function checkoutPayload(d,o){return {orderId:o.id,orderToken:o.token,paymentMethod:d.payment,evidence:{reference:d.transferReference||null,note:d.transferNote||null},...(d.pickupHoldConsent?{pickupHoldConsent:d.pickupHoldConsent}:{})}}
 async function checkoutFingerprint(d,items){
  const stable=JSON.stringify([orderPayload(d,items),fulfillmentPayload(d,{}),checkoutPayload(d,{})]);
  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable));
@@ -1289,6 +1302,6 @@ function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttri
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}
-async function syncCatalog(){catalogState='loading';render();try{const r=await fetch('/api/v1/products?status=active');if(!r.ok)throw new Error('catalog_'+r.status);const j=await r.json(),d=Array.isArray(j.data)?j.data:[],list=d.map(x=>({id:'c'+x.id,name:x.name,dept:x.category||'Otros',brand:x.brand||'',publicDescription:typeof x.publicDescription==='string'?x.publicDescription:'',condition:conditionLabel(x.defaultCondition)?x.defaultCondition:'',price:catalogPrice(x),currency:x.currency||'HNL',stock:Math.max(0,Number(x.stock)||0),image:Array.isArray(x.images)&&x.images[0]?x.images[0].url||'':"",images:Array.isArray(x.images)?x.images:[],variants:Array.isArray(x.variants)?x.variants.map(v=>({id:v.id,sku:v.sku||'',barcode:v.barcode||'',size:v.size||'',color:v.color||'',price:Number(v.price)||0,currency:v.currency||x.currency||'HNL',available:Math.max(0,Number(v.available)||0)})):[],icon:'🛍️'}));catalogState='ready';products.splice(0,products.length,...list);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);list.forEach(p=>authoritativeStock[p.id]=p.stock);const ids=new Set(list.map(p=>p.id));save(cart().filter(x=>ids.has(x.id)));render()}catch{catalogState='error';products.splice(0,products.length);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);render();announce('Catálogo temporalmente no disponible')}}
+async function syncCatalog(){catalogState='loading';catalogPickupHoldPolicy=null;render();try{const r=await fetch('/api/v1/products?status=active');if(!r.ok)throw new Error('catalog_'+r.status);const j=await r.json(),d=Array.isArray(j.data)?j.data:[],list=d.map(x=>({id:'c'+x.id,name:x.name,dept:x.category||'Otros',brand:x.brand||'',publicDescription:typeof x.publicDescription==='string'?x.publicDescription:'',condition:conditionLabel(x.defaultCondition)?x.defaultCondition:'',price:catalogPrice(x),currency:x.currency||'HNL',stock:Math.max(0,Number(x.stock)||0),image:Array.isArray(x.images)&&x.images[0]?x.images[0].url||'':"",images:Array.isArray(x.images)?x.images:[],variants:Array.isArray(x.variants)?x.variants.map(v=>({id:v.id,sku:v.sku||'',barcode:v.barcode||'',size:v.size||'',color:v.color||'',price:Number(v.price)||0,currency:v.currency||x.currency||'HNL',available:Math.max(0,Number(v.available)||0)})):[],icon:'🛍️'}));catalogPickupHoldPolicy=validatePickupHoldPolicy(j.pickupHoldPolicy,j.locationId);catalogState='ready';products.splice(0,products.length,...list);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);list.forEach(p=>authoritativeStock[p.id]=p.stock);const ids=new Set(list.map(p=>p.id));save(cart().filter(x=>ids.has(x.id)));render()}catch{catalogState='error';catalogPickupHoldPolicy=null;products.splice(0,products.length);Object.keys(authoritativeStock).forEach(k=>delete authoritativeStock[k]);render();announce('Catálogo temporalmente no disponible')}}
 brand.onclick=()=>{brand.classList.remove('spin');void brand.offsetWidth;brand.classList.add('spin')};brand.ontransitionend=()=>brand.classList.remove('spin');addEventListener('hashchange',render);render();syncCatalog();
 </script><script src="/assets/brand-journey.js?v=1" defer></script><script type="module" src="/crown3d.js"></script><footer class="footer-main"><div><h3>MR עדולם</h3><p>Compra productos seleccionados en Honduras.</p></div><div><h4>Comprar</h4><a href="#/catalog">Catálogo</a><a href="#/cart">Carrito</a><a href="#/orders">Mis pedidos</a></div><div><h4>Ayuda</h4><a href="#/account">Mi cuenta</a><a href="#/connect">Contacto</a><a href="#/brand">Sobre MR עדולם</a></div><div><h4>Tienda</h4><p>Precios en HNL.<br>Disponibilidad actualizada.</p></div></footer></body></html>

@@ -1,4 +1,4 @@
-import {expirePickupHoldInTx} from "./pickup-holds";
+import {expirePickupHoldInTx,normalizePickupHoldConsent,pickupHoldPolicyForLocation} from "./pickup-holds";
 import { expireOrderIfDueInTx } from "./orders";
 import {hasActiveCancellationReview} from "./cancellation-review";
 import { auditActor, authorizeInternal, writeAuditEvent } from "./auth";
@@ -169,7 +169,7 @@ export async function ensureCheckoutSchema(db: DB) {
 }
 
 export async function insertCheckoutRecordsInTx(tx: DB, input: any) {
-  const {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows,source="storefront",actor="system"}=input;
+  const {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows,source="storefront",actor="system",pickupHoldConsent}=input;
       const token = crypto.randomUUID();
       const inserted = await tx`
         INSERT INTO checkout_sessions(
@@ -178,7 +178,7 @@ export async function insertCheckoutRecordsInTx(tx: DB, input: any) {
         )
         VALUES(
           ${token}, ${orderId}, 'COMPLETED', ${paymentMethod}, ${order.currency},
-          ${Number(order.grand_total_minor)}, ${key}, ${hash}, CASE WHEN ${source}::text = 'staff_phone_pickup' THEN jsonb_build_object('source', ${source}::text) ELSE ${JSON.stringify({ source })}::jsonb END
+          ${Number(order.grand_total_minor)}, ${key}, ${hash}, CASE WHEN ${source}::text = 'staff_phone_pickup' THEN jsonb_build_object('source', ${source}::text) WHEN ${!!pickupHoldConsent}::boolean THEN jsonb_build_object('source',${source}::text,'pickupHoldConsent',jsonb_build_object('version',1,'locationId',${pickupHoldConsent?.locationId??null}::bigint,'durationMinutes',${pickupHoldConsent?.durationMinutes??null}::integer,'accepted',TRUE)) ELSE ${JSON.stringify({ source })}::jsonb END
         )
         RETURNING id`;
       const checkoutId = Number(inserted[0].id);
@@ -266,7 +266,9 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
   if(expected!==undefined&&reviewed!==undefined&&expected!==reviewed)return json({error:"conflicting_review_totals"},400);
   // #157 alias uses the same canonical precondition/hash as #156; legacy clients omit both.
   const expectedAmountMinor=expected??reviewed;
-  const normalized = { orderId, orderToken, paymentMethod, evidence,
+  const consent=normalizePickupHoldConsent(body?.pickupHoldConsent);
+  if(consent===null)return json({error:"invalid_pickup_hold_consent"},400);
+  const normalized = { orderId, orderToken, paymentMethod, evidence,...(consent?{pickupHoldConsent:consent}:{}),
     ...(expectedAmountMinor===undefined?{}:{expectedAmountMinor}) };
   const hash = requestHash(normalized);
 
@@ -283,7 +285,7 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
   try {
     const created: any = await db.begin(async (tx: DB) => {
       const orders = await tx`
-        SELECT id, public_token, order_number, status, currency, grand_total_minor
+        SELECT id, public_token, order_number, status, currency, grand_total_minor, location_id, channel
         FROM orders
         WHERE id = ${orderId}
         FOR UPDATE`;
@@ -344,7 +346,9 @@ async function createCheckout(req: Request, db: DB, clean: (v: unknown, max: num
         }
 
       }
-      const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows});
+      const activePolicy=pickupHoldPolicyForLocation(Number(order.location_id));
+      const pickupHoldConsent=consent&&activePolicy&&order.channel==="WEB"&&paymentMethod==="CASH"&&fulfillmentRows[0]?.type==="STORE_PICKUP"&&consent.locationId===activePolicy.locationId&&consent.durationMinutes===activePolicy.durationMinutes?consent:undefined;
+      const { checkoutId } = await insertCheckoutRecordsInTx(tx, {orderId,order,paymentMethod,evidence,key,hash,fulfillmentRows,pickupHoldConsent});
       if (order.status === "PENDING_CONFIRMATION") {
         await tx`
           UPDATE inventory_reservations
