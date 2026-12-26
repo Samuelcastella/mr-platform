@@ -169,7 +169,7 @@ header a:focus-visible,header button:focus-visible{outline:3px solid var(--gold2
 .request-quantity-controls button:focus-visible,.intent-form .request-quantity-controls input:focus-visible{outline:2px solid #171513;outline-offset:2px}
 .request-quantity .quantity-error{font-size:14px;line-height:20px;color:#7b2b1c;margin:8px 0 0}
 .request-quantity .meta{font-size:14px;line-height:20px;margin:8px 0 0;text-wrap:pretty}
-.intent-form [data-delivery-intent][hidden],.intent-form [data-destination-other][hidden]{display:none!important}
+.intent-form [data-delivery-intent][hidden],.intent-form [data-destination-other][hidden],.intent-form [data-city-picker][hidden],.intent-form [data-city-manual][hidden],.intent-form [data-city-search][hidden],.intent-form [data-carrier-manual][hidden]{display:none!important}
 /* Mobile editing: prevent Safari's small-input autozoom, without restricting pinch zoom. */
 @media(max-width:760px){
  #app input:not([type]),#app input[type="text"],#app input[type="number"],#app input[type="tel"],#app input[type="email"],#app input[type="search"],#app input[type="password"],#app input[type="url"],#app textarea,#app select{font-size:16px;line-height:24px}
@@ -177,6 +177,14 @@ header a:focus-visible,header button:focus-visible{outline:3px solid var(--gold2
  html.mr-form-editing{scroll-padding-top:12px;scroll-padding-bottom:16px}
  html.mr-form-editing header{position:static;top:auto}
  html.mr-form-editing .mobile-nav{display:none}
+ /* Native iPhone Safari may pan/resize the visual viewport without reporting
+    a keyboard transition. On the inquiry screen no chrome may float, at all. */
+ html.mr-inquiry-flow{scroll-padding-top:12px;scroll-padding-bottom:16px}
+ html.mr-inquiry-flow body{padding-bottom:0}
+ html.mr-inquiry-flow header{position:static;top:auto;z-index:auto;backdrop-filter:none}
+ html.mr-inquiry-flow .mobile-nav{display:grid;position:static;inset:auto;z-index:auto;margin:12px 16px;box-shadow:none;backdrop-filter:none}
+ html.mr-inquiry-flow .status{position:static;inset:auto;transform:none;margin:12px 16px;z-index:auto}
+ html.mr-inquiry-flow .footer-main{padding-bottom:32px}
 }
 
 .product-help{margin-top:18px;display:flex;gap:10px;flex-wrap:wrap;padding-top:16px;border-top:1px solid #e7dfd4}
@@ -1298,19 +1306,23 @@ function quantityIntentView(st){
  <p id="quantityHelp" class="meta">Escribe o ajusta de 1 a 1000 unidades. Es la cantidad total; el carrito no se modifica.</p>
  <p id="quantityError" class="quantity-error" role="status" ${valid?'hidden':''}>Ingresa un número entero de 1 a 1000.</p></div>
  <label>Nombre<input name="name" autocomplete="name" minlength="2" maxlength="120" required></label><label>Teléfono, WhatsApp o correo<input name="contact" minlength="4" maxlength="180" required></label>
- <label>País de contacto (opcional, no es el destino)<select name="countryCode"><option value="">Sin indicar u otro</option><option value="HN">Honduras</option><option value="US">Estados Unidos</option></select></label>
+ <label>País desde donde nos contactas (opcional)<select name="countryCode"><option value="">Sin indicar u otro</option><option value="HN">Honduras</option><option value="US">Estados Unidos</option></select></label>
  <label>¿Quieres consultar la entrega?<select name="deliveryMode" onchange="syncMoreUnitsDelivery(this.form)"><option value="">Solo consultar el producto</option><option value="delivery_quote">Consultar entrega a un destino</option></select></label>
  <div data-delivery-intent hidden>
  <p class="meta">Elige dónde te gustaría recibir el producto, aunque estés en otro país. Envío por cotizar, sin compra ni garantía de cobertura o plazo.</p>
  <label>País de destino<select name="destinationCountryCode" disabled onchange="syncMoreUnitsDelivery(this.form,true)"><option value="">Selecciona país</option><option value="HN">Honduras</option><option value="US">Estados Unidos</option><option value="OTHER">Otro país</option></select></label>
  <label data-destination-other hidden>Nombre del país<input name="destinationCountryName" maxlength="80" minlength="2" disabled></label>
- <label>Departamento, estado o región (opcional)<input name="destinationRegion" minlength="2" maxlength="100" disabled></label>
- <label>Ciudad o municipio<input name="destinationCity" maxlength="100" minlength="2" disabled></label>
- <label>Paquetería preferida (opcional)<input name="preferredCarrier" minlength="2" maxlength="80" disabled></label>
+ <label data-destination-region><span>Departamento, estado o región (opcional)</span><input name="destinationRegion" minlength="2" maxlength="100" disabled></label>
+ <label data-city-search hidden>Buscar ciudad en la lista (opcional)<input type="search" aria-label="Buscar ciudad en la lista" autocomplete="off" disabled oninput="filterDestinationCities(this.form)"></label>
+ <label data-city-picker hidden>Ciudad o municipio<select name="destinationCityPick" disabled onchange="syncCityManual(this.form)"></select></label>
+ <label data-city-manual>Ciudad o municipio<input name="destinationCity" maxlength="100" minlength="2" disabled></label>
+ <label>Paquetería preferida (opcional)<select name="preferredCarrierPick" disabled onchange="syncCarrierManual(this.form)"><option value="">Sin preferencia</option><option>UPS</option><option>FedEx</option><option>DHL</option><option>Servicio postal</option><option value="__other__">Otra paquetería (escribir)</option></select></label>
+ <label data-carrier-manual hidden>Nombre de la paquetería<input name="preferredCarrier" minlength="2" maxlength="80" disabled></label>
+ <p class="meta">Son preferencias para consultar; no se confirma que una paquetería cubra el destino.</p>
  <label>Modalidad preferida (opcional)<select name="preferredMode" disabled><option value="">Sin preferencia</option><option value="CONSOLIDATED">Consolidada, consultar agrupación</option><option value="STANDARD">Estándar</option><option value="EXPRESS">Exprés</option><option value="FLEXIBLE">Flexible, comparar opciones</option></select></label>
  <p class="meta">No incluyas calle ni datos de otra persona. La paquetería y modalidad son preferencias para consultar disponibilidad, tarifa y plazo, no compromisos de entrega.</p>
  </div>
- <label>Detalles adicionales (opcional)<textarea name="message" maxlength="2000"></textarea></label>
+ <label>Detalles adicionales (opcional)<textarea name="message" maxlength="2000" placeholder="Ej. lo necesito antes de una fecha o acepto otras opciones. No escribas direcciones exactas."></textarea></label>
  <label style="display:flex;align-items:flex-start;gap:8px"><input style="width:auto" type="checkbox" name="contactConsent" required>Autorizo a MR עדולם a contactarme únicamente para responder esta solicitud. No autoriza publicidad.</label>
  <label class="honeypot" aria-hidden="true">Sitio web<input name="website" tabindex="-1" autocomplete="off"></label>
  <button class="primary" style="background:#111;color:white" type="submit">Enviar solicitud</button><div id="intentResult" class="intent-result" hidden role="status" aria-live="polite"></div></form></section>`;
@@ -1344,17 +1356,81 @@ function stepRequestedQuantity(delta){
  if(next<1||next>1000)return;
  input.value=String(next);syncRequestedQuantity(input);
 }
+// Native selectors avoid typing known subdivisions on a phone. Values remain names,
+ // not codes: the delivery-intent API and historical requests keep their existing contract.
+const US_DESTINATION_REGIONS=['Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut','Delaware','Florida','Georgia','Hawái','Idaho','Illinois','Indiana','Iowa','Kansas','Kentucky','Luisiana','Maine','Maryland','Massachusetts','Michigan','Minnesota','Misisipi','Misuri','Montana','Nebraska','Nevada','Nuevo Hampshire','Nueva Jersey','Nuevo México','Nueva York','Carolina del Norte','Dakota del Norte','Ohio','Oklahoma','Oregón','Pensilvania','Rhode Island','Carolina del Sur','Dakota del Sur','Tennessee','Texas','Utah','Vermont','Virginia','Washington','Virginia Occidental','Wisconsin','Wyoming','Distrito de Columbia'].sort((a,b)=>a.localeCompare(b,'es'));
+function syncDestinationRegion(form,reset){
+ const country=form.elements.destinationCountryCode.value,host=form.querySelector('[data-destination-region]'),previous=form.elements.destinationRegion;
+ const options=country==='HN'?HN_DEPARTMENTS:country==='US'?US_DESTINATION_REGIONS:null;
+ const label=country==='HN'?'Departamento (opcional)':country==='US'?'Estado o distrito (opcional)':'Departamento, estado o región (opcional)';
+ host.querySelector('span').textContent=label;
+ const tag=options?'SELECT':'INPUT';
+ if(previous.tagName!==tag||reset){
+  const control=document.createElement(tag.toLowerCase());control.name='destinationRegion';
+  if(options){
+   control.add(new Option(country==='HN'?'Selecciona departamento':'Selecciona estado o distrito',''));
+   control.onchange=()=>{clearDestinationCity(form);syncDestinationCities(form)};
+   for(const region of options)control.add(new Option(region,region));
+  }else{control.minLength=2;control.maxLength=100;}
+  if(!reset)control.value=previous.value;
+  control.disabled=previous.disabled;previous.replaceWith(control);
+ }
+}
+let destinationLocalitiesPromise;
+function loadDestinationLocalities(){
+ if(!destinationLocalitiesPromise)destinationLocalitiesPromise=fetch('/assets/destination-localities-2026-v1.json').then(r=>{if(!r.ok)throw Error('localities');return r.json()}).catch(()=>{destinationLocalitiesPromise=null;return null});
+ return destinationLocalitiesPromise;
+}
+function clearDestinationCity(form){
+ form.elements.destinationCity.value='';form.elements.destinationCityPick.replaceChildren();form.querySelector('[data-city-search] input').value='';form.destinationCityOptions=[];delete form.dataset.localitiesKey;syncCityManual(form);
+}
+function syncCityManual(form){
+ const mode=form.elements.deliveryMode.value==='delivery_quote',pick=form.elements.destinationCityPick,input=form.elements.destinationCity,hasList=pick.options.length>0;
+ const manual=mode&&(!hasList||pick.value==='__other__');
+ form.querySelector('[data-city-picker]').hidden=!mode||!hasList;pick.disabled=!mode||!hasList;pick.required=mode&&hasList;
+ const search=form.querySelector('[data-city-search]'),showSearch=mode&&hasList&&(form.destinationCityOptions||[]).length>40;search.hidden=!showSearch;search.querySelector('input').disabled=!showSearch;
+ form.querySelector('[data-city-manual]').hidden=!manual;input.disabled=!manual;input.required=manual;
+}
+function filterDestinationCities(form){
+ const pick=form.elements.destinationCityPick,selected=pick.value,query=form.querySelector('[data-city-search] input').value;
+ const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es');
+ const cities=form.destinationCityOptions||[],filtered=cities.filter(city=>normalize(city).includes(normalize(query)));
+ if(cities.includes(selected)&&!filtered.includes(selected))filtered.unshift(selected);
+ pick.replaceChildren(new Option('Selecciona ciudad o municipio',''));
+ for(const city of filtered)pick.add(new Option(city,city));
+ pick.add(new Option('Otra localidad (escribir)','__other__'));pick.value=selected;syncCityManual(form);
+}
+async function syncDestinationCities(form){
+ const country=form.elements.destinationCountryCode.value,region=form.elements.destinationRegion.value,key=country+':'+region;
+ syncCityManual(form);
+ if(!region||!['HN','US'].includes(country)||form.elements.deliveryMode.value!=='delivery_quote'||form.dataset.localitiesKey===key)return;
+ const data=await loadDestinationLocalities();
+ if(!form.isConnected||form.querySelector('button[type=submit]').disabled||form.elements.deliveryMode.value!=='delivery_quote'||form.elements.destinationCountryCode.value!==country||form.elements.destinationRegion.value!==region||form.dataset.localitiesKey===key)return;
+ const cities=data?.[country]?.[region];if(!Array.isArray(cities)||!cities.length)return;
+ const pick=form.elements.destinationCityPick,manual=form.elements.destinationCity,value=manual.value.trim();
+ form.destinationCityOptions=cities;pick.replaceChildren(new Option('Selecciona ciudad o municipio',''));
+ for(const city of cities)pick.add(new Option(city,city));
+ pick.add(new Option('Otra localidad (escribir)','__other__'));
+ pick.value=!value?'':cities.includes(value)?value:'__other__';
+ form.dataset.localitiesKey=key;syncCityManual(form);
+}
+function syncCarrierManual(form){
+ const mode=form.elements.deliveryMode.value==='delivery_quote',pick=form.elements.preferredCarrierPick,input=form.elements.preferredCarrier,manual=mode&&pick.value==='__other__';
+ form.querySelector('[data-carrier-manual]').hidden=!manual;input.disabled=!manual;input.required=manual;
+}
 function syncMoreUnitsDelivery(form,countryChanged=false){
  const mode=form.elements.deliveryMode.value==='delivery_quote',fields=form.querySelector('[data-delivery-intent]'),country=form.elements.destinationCountryCode,other=mode&&country.value==='OTHER';
  fields.hidden=!mode;for(const input of fields.querySelectorAll('input,select'))input.disabled=!mode;
- country.required=mode;form.elements.destinationCity.required=mode;
+ country.required=mode;
  form.querySelector('[data-destination-other]').hidden=!other;form.elements.destinationCountryName.disabled=!other;form.elements.destinationCountryName.required=other;
- if(countryChanged){form.elements.destinationRegion.value='';form.elements.destinationCity.value='';form.elements.preferredCarrier.value='';form.elements.preferredMode.value='';if(!other)form.elements.destinationCountryName.value=''}
+ syncDestinationRegion(form,countryChanged);
+ if(countryChanged){clearDestinationCity(form);form.elements.preferredCarrierPick.value='';form.elements.preferredCarrier.value='';form.elements.preferredMode.value='';if(!other)form.elements.destinationCountryName.value=''}
+ syncCarrierManual(form);syncDestinationCities(form);
 }
 function moreUnitsDestination(fd){
  if(fd.get('deliveryMode')!=='delivery_quote')return null;
  const code=String(fd.get('destinationCountryCode')||''),countryName=code==='HN'?'Honduras':code==='US'?'Estados Unidos':String(fd.get('destinationCountryName')||'').trim();
- return {kind:'delivery_quote',countryCode:code==='OTHER'?null:code,countryName,region:String(fd.get('destinationRegion')||'').trim()||null,city:String(fd.get('destinationCity')||'').trim(),preferredCarrier:String(fd.get('preferredCarrier')||'').trim()||null,preferredMode:String(fd.get('preferredMode')||'')||null};
+ return {kind:'delivery_quote',countryCode:code==='OTHER'?null:code,countryName,region:String(fd.get('destinationRegion')||'').trim()||null,city:String(fd.get('destinationCityPick')&&fd.get('destinationCityPick')!=='__other__'?fd.get('destinationCityPick'):fd.get('destinationCity')||'').trim(),preferredCarrier:String(fd.get('preferredCarrierPick')&&fd.get('preferredCarrierPick')!=='__other__'?fd.get('preferredCarrierPick'):fd.get('preferredCarrier')||'').trim()||null,preferredMode:String(fd.get('preferredMode')||'')||null};
 }
 function destinationAck(expected,received){
  if(!expected)return !received;
@@ -1452,6 +1528,11 @@ function revealFocusedControl(field){
 }
 function syncMobileFormChrome(forceRestore=false){
  const root=document.documentElement,v=window.visualViewport,h=v?.height||window.innerHeight,w=root.clientWidth,normalScale=Math.abs((v?.scale||1)-1)<.03;
+ // The inquiry route deliberately does not use a keyboard detector or
+ // scripted scrollIntoView; its chrome is in document flow at any viewport scale.
+ if(root.classList.contains('mr-inquiry-flow')){
+  clearTimeout(mobileRestoreTimer);mobileRestoreAfter=0;mobileEditingField=null;mobileKeyboardSeen=false;mobileRestWidth=0;mobileRestHeight=0;root.classList.remove('mr-form-editing');return;
+ }
  const field=document.activeElement,editable=mobileFormMedia.matches&&field instanceof HTMLElement&&!!field.closest('#app')&&field.matches(mobileEditableSelector)&&!field.disabled&&!field.readOnly&&field.getClientRects().length>0;
  if(w!==mobileRestWidth){mobileRestWidth=w;mobileRestHeight=h;mobileKeyboardSeen=false}
  if(!editable){
@@ -1477,7 +1558,7 @@ document.addEventListener('pointerdown',settleMobileFormChrome,{passive:true});
 document.addEventListener('pointerup',settleMobileFormChrome,{passive:true});
 window.addEventListener('resize',syncMobileFormChrome,{passive:true});
 window.visualViewport?.addEventListener('resize',syncMobileFormChrome,{passive:true});
-function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;if(changed&&p==='requests')requestVerification=new Map();window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^address-review\/\d+$/.test(p)?addressReviewView(p.split('/')[1]):/^cancel\/\d+$/.test(p)?cancelView(p.split('/')[1]):/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncMobileFormChrome(changed);syncNav(p);if(changed&&/^address-review\/\d+$/.test(p)){addressReviewAttempt=null;const id=p.split('/')[1];addressReviewPage={id:null,loading:true};setTimeout(()=>{if(addressReviewActive(id))loadAddressReview(id)},0)}if(changed&&/^cancel\/\d+$/.test(p)){const id=p.split('/')[1];cancelReviewPage={id:null,loading:true};setTimeout(()=>{if(cancelActive(id))loadCancelReview(id)},0)}if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='requests')setTimeout(()=>{if(location.hash==='#/requests')refreshRequests()},0);if(changed&&p==='orders'){orderVerification=new Map();verifiedOrderDetails=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
+function syncNav(p){document.querySelectorAll('nav a').forEach(a=>{a.removeAttribute('aria-current');let h=a.getAttribute('href')||'';if((!p&&h==='#/')||(p&&h==='#/'+p))a.setAttribute('aria-current','page')})}function render(){count();let p=location.hash.startsWith('#/')?location.hash.slice(2):'';const changed=app.dataset.route!==p;p==='connect'?document.documentElement.classList.add('mr-inquiry-flow'):document.documentElement.classList.remove('mr-inquiry-flow');if(changed&&p==='requests')requestVerification=new Map();window.mrJourney?.unmount();crownHook();app.innerHTML=!p?home():p==='catalog'?catalog():p.startsWith('product/')?productView(p.split('/')[1]):p==='cart'?cartView():p==='checkout'?checkoutView():p==='review'?reviewView():p==='success'?successView():p==='market'?marketView():p==='brand'?brandView():p==='connect'?intentView():p==='requests'?requestsView():p==='orders'?ordersView():/^address-review\/\d+$/.test(p)?addressReviewView(p.split('/')[1]):/^cancel\/\d+$/.test(p)?cancelView(p.split('/')[1]):/^returns\/\d+$/.test(p)?returnView(p.split('/')[1]):accountView();app.dataset.route=p;syncMobileFormChrome(changed);syncNav(p);if(changed&&/^address-review\/\d+$/.test(p)){addressReviewAttempt=null;const id=p.split('/')[1];addressReviewPage={id:null,loading:true};setTimeout(()=>{if(addressReviewActive(id))loadAddressReview(id)},0)}if(changed&&/^cancel\/\d+$/.test(p)){const id=p.split('/')[1];cancelReviewPage={id:null,loading:true};setTimeout(()=>{if(cancelActive(id))loadCancelReview(id)},0)}if(changed&&/^returns\/\d+$/.test(p)){const id=p.split('/')[1];returnPage={id:null,loading:true};setTimeout(()=>{if(returnRouteActive(id))loadReturnPage(id)},0)}if(changed&&p==='requests')setTimeout(()=>{if(location.hash==='#/requests')refreshRequests()},0);if(changed&&p==='orders'){orderVerification=new Map();verifiedOrderDetails=new Map();setTimeout(()=>{if(location.hash==='#/orders')refreshOrders()},0)}crownMount();window.mrJourney?.mount(app);if(changed){window.scrollTo({top:0,behavior:'instant'});app.focus({preventScroll:true})}let route=p||'home';if(sessionStorage.mrLastTrackedRoute!==route){sessionStorage.mrLastTrackedRoute=route;trackEvent('page_view',{route})}}
 let crownOff=null,crownReady=null;
 function crownHook(){if(crownOff){crownOff();crownOff=null}if(crownReady){removeEventListener('mrcrown:ready',crownReady);crownReady=null}}
 function crownMount(){const box=document.querySelector('#crown3d');if(!box)return;box.addEventListener('pointerdown',()=>box.classList.add('touched'),{once:true});const mount=()=>{crownReady=null;if(box.isConnected)crownOff=window.mrCrown.mount(box,{base:'/assets/'})};if(window.mrCrown)mount();else{crownReady=mount;addEventListener('mrcrown:ready',mount,{once:true})}}
