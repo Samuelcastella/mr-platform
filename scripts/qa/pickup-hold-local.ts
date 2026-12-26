@@ -15,14 +15,24 @@ async function request(path:string,body?:any,method="POST",staff=false){
 try{
  const first=launch(["bun","--no-env-file","run","services/catalog-api/index.ts"],{...e} as Record<string,string>);await ready(api+"/ready");
  const [loc]=await db`SELECT id FROM locations WHERE active ORDER BY id LIMIT 1`;
- async function order(name:string,method="CASH",withFulfillment=true,type="STORE_PICKUP",locationId=Number(loc.id)) {
+ const consent={version:1,locationId:Number(loc.id),durationMinutes:60,accepted:true};
+ const configured=e.ENABLE_WEB_PICKUP_HOLD_EXPIRY==="true"&&e.WEB_PICKUP_HOLD_MINUTES_BY_LOCATION==='{"1":60}';
+ async function order(name:string,method="CASH",withFulfillment=true,type="STORE_PICKUP",locationId=Number(loc.id),reviewConsent:any=consent) {
   const sku="DEMO-REVIEW-"+crypto.randomUUID();
   const [p]=await db`INSERT INTO products(name,slug,status,category) VALUES(${name},${sku},'active','Ropa') RETURNING id`;
   const [v]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${p.id},${sku},'10','Negro',30,'HNL',TRUE) RETURNING id`;
   await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${v.id},${locationId},1,0)`;
   const o=(await request("/v1/orders",{channel:"WEB",locationId,items:[{variantId:Number(v.id),quantity:1}],customer:{name:"Cliente DEMO",phone:"00000000"}})).body.order;
   const f=withFulfillment?await request("/v1/fulfillments",{orderId:o.id,orderToken:o.token,type,...(type==="STORE_PICKUP"?{}:{department:"Cortés",municipality:"Puerto Cortés",addressLine:"Dirección DEMO",recipientName:"Cliente DEMO",recipientPhone:"00000000"})}):null;if(f)assert.equal(f.status,201);
-  const c=await request("/v1/checkouts",{orderId:o.id,orderToken:o.token,paymentMethod:method,expectedAmountMinor:type==="STORE_PICKUP"?3000:9000});assert.equal(c.status,201);
+  const checkoutBody={orderId:o.id,orderToken:o.token,paymentMethod:method,expectedAmountMinor:type==="STORE_PICKUP"?3000:9000,...(reviewConsent?{pickupHoldConsent:reviewConsent}:{})};
+  const key=crypto.randomUUID(),checkout=async(body:any)=>{const res=await fetch(api+"/v1/checkouts",{method:"POST",headers:{"content-type":"application/json","idempotency-key":key},body:JSON.stringify(body)});return {status:res.status,body:await res.json()}};
+  const c=await checkout(checkoutBody);assert.equal(c.status,201);
+  assert.equal((await checkout(checkoutBody)).status,200);
+  assert.equal((await checkout({...checkoutBody,pickupHoldConsent:{...consent,durationMinutes:reviewConsent?.durationMinutes===61?62:61}})).status,409);
+  const [meta]=await db`SELECT metadata->'pickupHoldConsent' AS consent FROM checkout_sessions WHERE order_id=${o.id}`;
+  const matches=configured&&method==="CASH"&&type==="STORE_PICKUP"&&locationId===Number(loc.id)&&reviewConsent?.locationId===Number(loc.id)&&reviewConsent?.durationMinutes===60;
+  assert.equal(!!meta.consent,matches);
+
   return {o,f:f?.body.fulfillment,c:c.body.checkout,v:Number(v.id)};
  }
 
@@ -96,10 +106,12 @@ try{
  ok((await advance(x,"READY")).status,200);
  ok({...await snapshot(x)},base);
  if(e.ENABLE_WEB_PICKUP_HOLD_EXPIRY!=="true"||e.WEB_PICKUP_HOLD_MINUTES_BY_LOCATION!=='{"1":60}'){
-  ok(await rawHold(x),undefined);ok(await readHold(x),null);
+  ok(await rawHold(x),undefined);ok(await readHold(x),null);ok((await request("/v1/products")).body.pickupHoldPolicy,null);
   ok((await expire()).status,200);ok({...await snapshot(x)},base);
   console.log("PASS disabled/invalid configuration: no deadline, no changes, "+checks+" checks");
  }else{
+ const catalog=await request("/v1/products");ok(catalog.body.pickupHoldPolicy,{version:1,locationId:Number(loc.id),durationMinutes:60});
+ const otherCatalog=await request("/v1/products?locationId="+other.id);ok(otherCatalog.body.pickupHoldPolicy,null);
  const hold=await rawHold(x);ok(Number(hold.duration_minutes),60);
  assert(Math.abs(Date.now()-new Date(hold.ready_at).valueOf())<10000);checks++;
  ok(new Date(hold.deadline_at).valueOf()-new Date(hold.ready_at).valueOf(),60*60000);
@@ -135,6 +147,17 @@ try{
  await db`UPDATE payments SET external_reference='DEMO-IRREGULAR' WHERE id=${evidence.c.payment.id}`;
  ok((await expire()).body.pickup.expired,0);ok((await snapshot(evidence)).reserved,1);ok((await snapshot(evidence)).pay,"PENDING");
  ok((await payCash(evidence)).status,409);
+ // Old clients, other location, stale duration, all accepted checkout but never auto-expire.
+ for(const [label,stale] of [["cliente antiguo",null],["plazo cambiado",{...consent,durationMinutes:61}],["ubicación distinta",{...consent,locationId:Number(other.id)}]] as const){
+   const no=await order("DEMO "+label,"CASH",true,"STORE_PICKUP",Number(loc.id),stale);
+   for(const step of ["PREPARING","READY"])ok((await advance(no,step)).status,200);
+   ok(await rawHold(no),undefined);ok(await readHold(no),null);ok({...await snapshot(no)},base);
+   ok((await expire()).status,200);ok({...await snapshot(no)},base);
+ }
+ // Historical hold created by legacy policy without customer consent is paused, not expired.
+ const legacy=await readyPickup("DEMO plazo histórico sin consentimiento",false);
+ await db`UPDATE checkout_sessions SET metadata=metadata-'pickupHoldConsent' WHERE order_id=${legacy.o.id}`;
+ await due(legacy);ok((await expire()).body.pickup.expired,0);ok((await readHold(legacy)).state,"PAUSED");ok({...await snapshot(legacy)},base);
  const transfer=await order("DEMO transferencia","BANK_TRANSFER");for(const s of ["PREPARING","READY"])ok((await advance(transfer,s)).status,200);
  ok(await rawHold(transfer),undefined);
  const away=await order("DEMO otra tienda","CASH",true,"STORE_PICKUP",Number(other.id));for(const s of ["PREPARING","READY"])ok((await advance(away,s)).status,200);
@@ -145,7 +168,33 @@ try{
  const damaged=await readyPickup("DEMO reserva inconsistente",false);await due(damaged);
  await db`UPDATE inventory SET reserved=0 WHERE variant_id=${damaged.v}`;
  await expire();ok((await snapshot(damaged)).ord,"READY");ok((await snapshot(damaged)).pay,"PENDING");
+ // Actual mobile checkout on the disposable storefront, not a mocked POST.
+ const sku="DEMO-PICKUP-CONSENT-BROWSER";
+ const [product]=await db`INSERT INTO products(name,slug,status,category) VALUES('DEMO consentimiento móvil',${sku},'active','Ropa') RETURNING id`;
+ const [variant]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${product.id},${sku},'10','Negro',30,'HNL',TRUE) RETURNING id`;
+ await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${variant.id},${loc.id},1,0)`;
+ const storePort=String(Number(e.PORT)+1);
+ launch(["node","web/storefront/server.js"],{...e,PORT:storePort,CATALOG_API_URL:api} as Record<string,string>);await ready("http://127.0.0.1:"+storePort+"/ready");
+ const browser=Bun.spawn({cmd:["node","scripts/qa/pickup-hold-consent-browser.cjs"],env:{...e,MR_PICKUP_CONSENT_DEMO:JSON.stringify({product:Number(product.id),variant:Number(variant.id),location:Number(loc.id)})},stdout:"inherit",stderr:"inherit"});
+ ok(await browser.exited,0);
+ const [mobile]=await db`SELECT o.id,f.id as fulfillment_id,c.metadata->'pickupHoldConsent' AS consent,p.status AS payment_status
+ FROM order_items i JOIN orders o ON o.id=i.order_id JOIN fulfillments f ON f.order_id=o.id JOIN checkout_sessions c ON c.order_id=o.id JOIN payments p ON p.order_id=o.id WHERE i.variant_id=${variant.id}`;
+ ok(mobile.consent,consent);ok(mobile.payment_status,"PENDING");
+ const mobileOrder={o:{id:Number(mobile.id)},f:{id:Number(mobile.fulfillment_id)}};
+ for(const step of ["PREPARING","READY"])ok((await advance(mobileOrder,step)).status,200);
+ ok(Number((await rawHold(mobileOrder)).duration_minutes),60);
  const cash=await human("/v1/internal/reports/cash-log?locationId="+loc.id,undefined,manager);ok(cash.status,200);ok(cash.body.report.received_minor,"3000");ok(cash.body.report.refunded_minor,"0");
+ // A policy change after checkout may not enroll an already confirmed order
+ // on terms different from those the customer saw. A previously sealed hold
+ // retains its original duration, never the new one.
+ const prechange=await order("DEMO checkout antes del cambio de política");
+ first.kill();await first.exited;
+ launch(["bun","--no-env-file","run","services/catalog-api/index.ts"],{...e,WEB_PICKUP_HOLD_MINUTES_BY_LOCATION:'{"1":61}'} as Record<string,string>);await ready(api+"/ready");
+ ok((await request("/v1/products")).body.pickupHoldPolicy,{version:1,locationId:Number(loc.id),durationMinutes:61});
+ for(const step of ["PREPARING","READY"])ok((await advance(prechange,step)).status,200);
+ ok(await rawHold(prechange),undefined);ok({...await snapshot(prechange)},base);
+ ok(Number((await rawHold(mobileOrder)).duration_minutes),60);
+ ok((await orderView({o:{id:Number(mobile.id),token:"wrong-token"}})).status,404);
  console.log("PASS: expiry exact, READY start, delayed preparation, token scope, receipt race, active review, evidence/reservation anomaly, other location/transfer, new purchase, no money or SALE from expiry. "+checks+" checks");
  }
 }finally{for(const ch of children.reverse()){try{ch.kill()}catch{}}await Promise.all(children.map(c=>c.exited));await db.close()}

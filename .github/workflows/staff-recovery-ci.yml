@@ -59,7 +59,7 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "$CONTROL_CENTER_BASE/recover-password")" = 404
           kill "$API_PID" "$CC_PID"
           wait "$API_PID" "$CC_PID" 2>/dev/null || true
-          STAFF_RECOVERY_ENABLED=true PORT=3011 bun --no-env-file services/catalog-api/index.ts >/tmp/recovery-api.log 2>&1 &
+          STAFF_RECOVERY_ENABLED=true ENABLE_WEB_ADDRESS_REVIEW=true ENABLE_WEB_PICKUP_HOLD_EXPIRY=true WEB_PICKUP_HOLD_MINUTES_BY_LOCATION='{"1":60}' PORT=3011 bun --no-env-file services/catalog-api/index.ts >/tmp/recovery-api.log 2>&1 &
           API_PID=$!
           STAFF_RECOVERY_ENABLED=true PORT=3012 bun --no-env-file services/control-center/index.ts >/tmp/recovery-cc.log 2>&1 &
           CC_PID=$!

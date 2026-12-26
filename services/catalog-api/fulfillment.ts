@@ -1,3 +1,4 @@
+import {hasActiveAddressReview} from "./address-review";
 import {startPickupHoldInTx} from "./pickup-holds";
 import { transitionOrderInTx, expireOrderIfDueInTx } from "./orders";
 import { acceptHeavyQuoteInTx } from "./heavy-quote-acceptance";
@@ -635,6 +636,7 @@ export async function transitionFulfillmentInTx(
 
   const f = rows[0];
   const current = f.status;
+  if(await hasActiveAddressReview(tx,Number(f.order_id)))return {error:"address_review_active",status:409};
   if (!ALLOWED[current]?.has(target)) {
     return { error: "invalid_transition", status: 409, current, target };
   }
@@ -1029,6 +1031,7 @@ export async function handleFulfillment(
              f.department, f.municipality, f.quoted_shipping_minor, f.currency,
              f.eta_min_days, f.eta_max_days, f.created_at, f.updated_at,
              EXISTS(SELECT 1 FROM cancellation_reviews r WHERE r.order_id=o.id AND r.status IN ('REQUESTED','REVIEWING')) AS cancellation_review_active,
+             EXISTS(SELECT 1 FROM address_reviews r WHERE r.order_id=o.id AND r.status IN ('REQUESTED','REVIEWING','NEEDS_CUSTOMER_RECONFIRMATION')) AS address_review_active,
              EXISTS(SELECT 1 FROM payments p WHERE p.order_id=o.id AND p.status='PAID'
                AND p.method IN ('CASH','BANK_TRANSFER') AND p.amount_minor=o.grand_total_minor AND p.currency=o.currency) AS pickup_payment_confirmed,
              EXISTS(SELECT 1 FROM checkout_sessions c WHERE c.order_id=o.id AND c.metadata->>'source'='staff_phone_pickup') AS managed_phone_pickup,

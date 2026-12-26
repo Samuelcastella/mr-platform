@@ -1,4 +1,4 @@
-import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,sweepPickupHolds} from "./pickup-holds";
+import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,pickupHoldPolicyForLocation,sweepPickupHolds} from "./pickup-holds";
 import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry, decodeMoreUnits } from "./more-units-inquiries";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
@@ -12,6 +12,7 @@ import { ensureRestockSchema, handleRestock } from "./restock";
 import { ensureOrdersSchema, handleOrders } from "./orders";
 import { parseReservationLocation, resolveReservationLocation } from "./reservation-location";
 import { handlePhonePickup } from "./phone-pickup";
+import { ensureAddressReviewSchema,handleAddressReview } from "./address-review";
 import { ensureCancellationReviewSchema, handleCancellationReview } from "./cancellation-review";
 import { ensureWebPickupCashSchema, handleWebPickupCash } from "./web-pickup-cash";
 import { ensureCheckoutSchema, handleCheckout } from "./checkout";
@@ -186,6 +187,7 @@ await ensureFulfillmentSchema(db);
 await ensureAuthSchema(db);
 await ensureMoreUnitsInquirySchema(db);
 await ensureCancellationReviewSchema(db);
+await ensureAddressReviewSchema(db);
 await ensureWebPickupCashSchema(db);
 await ensurePaymentExceptionReviewSchema(db);
 await ensureGatewayStatusObservationSchema(db);
@@ -393,8 +395,11 @@ const server=Bun.serve({
         GROUP BY p.id
         ORDER BY p.id DESC
         LIMIT 100`;
-      return json({ data: rows, locationId });
+      return json({ data: rows, locationId, pickupHoldPolicy:pickupHoldPolicyForLocation(locationId) });
     }
+
+    const addressReviewResponse=await handleAddressReview(req,url,db);
+    if(addressReviewResponse)return addressReviewResponse;
 
     const cancellationReviewResponse=await handleCancellationReview(req,url,db);
     if(cancellationReviewResponse)return cancellationReviewResponse;
