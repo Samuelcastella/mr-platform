@@ -312,7 +312,7 @@ export async function handleInternalCatalog(
     const id = Number(productMatch[1]);
     const prior = await db`
       SELECT
-        id,name,description,category,brand,status,commercial_model,default_condition
+        id,name,description,category,brand,status,commercial_model,default_condition,owner_supplier_id,review_status
       FROM products WHERE id=${id} LIMIT 1`;
     if (!prior.length) return json({ error: "not_found" }, 404);
 
@@ -362,7 +362,15 @@ export async function handleInternalCatalog(
     const name = body.name == null ? before.name : clean(body.name, 180);
     if (name.length < 2) return json({ error: "name_required" }, 400);
 
-    const rows = await db`
+    const result: any = await db.begin(async (tx: any) => {
+      const vendorOwned = before.owner_supplier_id != null;
+      if (vendorOwned && nextStatus === "active" && before.status !== "active") {
+        // Generic catalog edits cannot replace the vendor review workflow.
+        if (before.review_status !== "APPROVED") return {error: "vendor_review_required", status: 409};
+        const suppliers = await tx`SELECT active FROM suppliers WHERE id=${before.owner_supplier_id} FOR SHARE`;
+        if (suppliers[0]?.active !== true) return {error: "supplier_inactive", status: 409};
+      }
+      const rows = await tx`
       UPDATE products SET
         name=${name},
         description=${body.description == null ? before.description : clean(body.description,4000) || null},
@@ -373,11 +381,15 @@ export async function handleInternalCatalog(
         default_condition=${nextDefaultCondition},
         updated_at=NOW()
       WHERE id=${id}
+        AND owner_supplier_id IS NOT DISTINCT FROM ${before.owner_supplier_id}::bigint
+        AND (${vendorOwned}::boolean = FALSE OR
+          (status=${before.status} AND review_status=${before.review_status}))
       RETURNING
         id,name,slug,description,category,brand,status,
         commercial_model,default_condition,updated_at`;
+      if (!rows.length) return {error: "catalog_update_conflict", status: 409};
 
-    await writeAuditEvent(db, {
+    await writeAuditEvent(tx, {
       ...auditActor(auth.actor),
       action: "catalog.product_updated",
       resourceType: "Product",
@@ -394,7 +406,10 @@ export async function handleInternalCatalog(
       }
     });
 
-    return json({ product: rows[0] });
+      return {product: rows[0]};
+    });
+    if (result.error) return json({error: result.error}, result.status);
+    return json(result);
   }
 
   const imageMatch = url.pathname.match(
