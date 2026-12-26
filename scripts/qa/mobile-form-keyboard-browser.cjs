@@ -23,8 +23,30 @@ const {chromium,webkit}=require('playwright');
    assert.deepEqual(await style(),{header:'static',nav:'none',editing:true});
    await page.setViewportSize({width,height:short});
    await page.waitForFunction(()=>{const f=document.activeElement,r=f?.getBoundingClientRect(),v=window.visualViewport;return f?.id==='requestedQuantity'&&r.top>=-1&&r.bottom<=(v?.offsetTop||0)+(v?.height||innerHeight)+1});
-   // A manual scroll while typing is not trapped or snapped back by a sticky bar.
-   const prior=await page.evaluate(()=>window.scrollY);await page.evaluate(()=>window.scrollBy(0,180));await page.waitForTimeout(120);assert(await page.evaluate(()=>window.scrollY)>prior,'can scroll while reduced viewport/focus');
+   // Resize/focus reveal can schedule scrollIntoView and a compositor scroll
+   // after the field first becomes visible. Wait for stable geometry in frames,
+   // not just one rectangle or a fixed 120ms assumption (WebKit CI regression).
+   const travel=await page.evaluate(async()=>{
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const sample=()=>({y:window.scrollY,h:visualViewport?.height||innerHeight,top:visualViewport?.offsetTop||0,max:document.scrollingElement.scrollHeight-document.scrollingElement.clientHeight});
+    let prior=sample(),stable=0;const deadline=performance.now()+2000;
+    while(stable<5&&performance.now()<deadline){await frame();const now=sample();stable=Object.keys(prior).every(k=>Math.abs(prior[k]-now[k])<1)?stable+1:0;prior=now}
+    if(stable<5)throw Error('viewport did not stabilize before manual scroll: '+JSON.stringify(prior));
+    const direction=prior.max-prior.y>=180?1:-1;
+    const room=direction===1?prior.max-prior.y:prior.y;
+    if(room<180)throw Error('fixture has insufficient manual scroll room: '+JSON.stringify(prior));
+    const target=prior.y+direction*180;
+    window.scrollTo({top:target,behavior:'instant'});
+    const movementDeadline=performance.now()+2000;
+    let after=sample();while(Math.abs(after.y-target)>2&&performance.now()<movementDeadline){await frame();after=sample()}
+    // Detect later snapback, including delayed focus/resize callbacks.
+    let minTravel=direction*(after.y-prior.y);const holdUntil=performance.now()+350;
+    while(performance.now()<holdUntil){await frame();minTravel=Math.min(minTravel,direction*(sample().y-prior.y))}
+    return {prior,after:sample(),target,room,minTravel,direction};
+   });
+   console.log('SCROLL '+kind+' '+width+' '+JSON.stringify(travel));
+   assert(Math.abs(travel.after.y-travel.target)<=2,'can scroll full 180px while reduced viewport/focus');
+   assert(travel.minTravel>=178,'manual scroll persists without snapping back');
    assert.deepEqual(await style(),{header:'static',nav:'none',editing:true});assert.equal(await quantity.inputValue(),'5');
    // Restore viewport with input still focused, just as a closed virtual keyboard.
    await page.setViewportSize({width,height:full});await page.waitForFunction(()=>!document.documentElement.classList.contains('mr-form-editing'));
