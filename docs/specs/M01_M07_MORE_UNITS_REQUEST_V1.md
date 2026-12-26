@@ -7,3 +7,11 @@
 - Misma clave aleatoria y datos normalizados devuelve la misma solicitud y token, también si el stock cambia; datos diferentes con misma clave dan 409. Sin duplicados en concurrencia. El navegador reintenta misma clave si falla la conexión. Consentimiento no se registra hasta el envío.
 - No se crean pedidos, pagos, reservas, movimientos ni cambios de existencias, incluso con stock insuficiente. Control Center sólo recibe solicitud para revisión por personal autorizado, no autorización para compra.
 - Pruebas aisladas: una disponible ya en carrito, peticiones de 4, 6, 12 y cantidad no múltiplo; agotado; dato inválido, consentimiento ausente, variante incorrecta, reenvío; comprobar bandeja y aislamiento de inventario y pedidos. Mantener flujo genérico de intenciones anterior.
+
+
+## Ajuste de experiencia de cantidad libre
+La persona usa un solo control numérico **Cantidad total de unidades**: escritura directa, teclado y botones −/+. El rango es entero positivo 1 a 1000; el número y variante exacta se conservan en la sesión al recargar, sin datos de contacto. Los valores de ejemplo 4, 6 o 12 no son paquetes, disponibilidad ni ofertas; se retiran los botones fijos. Ajustar el número o tocar la galería no crea solicitud, carrito, reserva ni pedido. El envío explícito y consentimiento siguen siendo obligatorios.
+
+**Separado, futuro / no implementado:** unidades de medida, lotes, bultos, paquetes y cantidades mínimas mayoristas, definidos y confirmados por el vendedor para un producto y una variante. No inferir presentaciones, precio ni stock. Una solicitud flexible de unidades no equivale a una oferta de paquete.
+
+**Auditoría DEMO por comentario del iPhone:** la foto del catálogo abre la ficha; en la ficha, tras elegir dos colores distintos, tocar foto principal, miniaturas o ampliar mantuvo la misma variante, ruta y carrito en Chromium 320/390. No se reprodujo adición ni navegación de compra involuntaria; se preserva la galería existente y se añade regresión. Falta reproducir en el iPhone físico si vuelve a ocurrir.

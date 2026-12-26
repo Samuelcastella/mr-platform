@@ -23,13 +23,15 @@ try{
  const [p]=await db`INSERT INTO products(name,slug,status,category) VALUES('Gorra DEMO','demo-more-units','active','Accesorios') RETURNING id`;
  const [v]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${p.id},'DEMO-6','6','Negro',30,'HNL',TRUE) RETURNING id`;
  const [out]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${p.id},'DEMO-7','7','Azul',30,'HNL',TRUE) RETURNING id`;
+ const [red]=await db`INSERT INTO product_variants(product_id,sku,size,color,price,currency,active) VALUES(${p.id},'DEMO-6-ROJO','6','Rojo',30,'HNL',TRUE) RETURNING id`;
+ await db`INSERT INTO product_images(product_id,url,alt_text,sort_order,active) VALUES(${p.id},'/assets/monogram.svg','Foto DEMO frente',0,TRUE),(${p.id},'/assets/monogram-gold.svg','Foto DEMO detalle',1,TRUE)`;
  const [other]=await db`INSERT INTO products(name,slug,status,category) VALUES('Otra DEMO','demo-mismatch','active','Accesorios') RETURNING id`;
  const [wrong]=await db`INSERT INTO product_variants(product_id,sku,size,price,currency,active) VALUES(${other.id},'DEMO-OTHER','8',1,'HNL',TRUE) RETURNING id`;
- await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${v.id},${loc.id},1,0),(${out.id},${loc.id},0,0)`;
+ await db`INSERT INTO inventory(variant_id,location_id,quantity,reserved) VALUES(${v.id},${loc.id},1,0),(${out.id},${loc.id},0,0),(${red.id},${loc.id},2,0)`;
  const before=await counts();
  launch(["node","web/storefront/server.js"],{...common,PORT:"37922",CATALOG_API_URL:api});await ready(storefront+"/ready");
  launch([process.execPath,"--no-env-file","run","services/control-center/index.ts"],{...common,PORT:"37923",CATALOG_API_URL:api});await ready(center+"/ready");
- const browser=launch(["node","scripts/qa/more-units-browser.cjs"],{...common,MR_MORE_STOREFRONT:storefront,MR_MORE_PRODUCT:String(p.id),MR_MORE_AVAILABLE:String(v.id),MR_MORE_OUT:String(out.id)});
+ const browser=launch(["node","scripts/qa/more-units-browser.cjs"],{...common,MR_MORE_STOREFRONT:storefront,MR_MORE_PRODUCT:String(p.id),MR_MORE_AVAILABLE:String(v.id),MR_MORE_OUT:String(out.id),MR_MORE_RED:String(red.id)});
  assert.equal(await browser.exited,0,"browser regression");
  const stored=await db`SELECT kind,product_id,jsonb_typeof(more_units) AS more_units_type,more_units::text AS more_units,status FROM public_inquiries ORDER BY id`;
  assert(stored.every((row:any)=>row.more_units_type==="object"),"structured data is stored as JSON object, not JSON string");
