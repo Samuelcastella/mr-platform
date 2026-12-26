@@ -1,3 +1,4 @@
+import {ensureInquiryShippingChoiceSchema,handleInquiryShippingChoices} from "./shipping-choice-inquiries";
 import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,sweepPickupHolds} from "./pickup-holds";
 import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry, decodeMoreUnits } from "./more-units-inquiries";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
@@ -185,6 +186,7 @@ await ensureSimulatedWebhookSchema(db);
 await ensureFulfillmentSchema(db);
 await ensureAuthSchema(db);
 await ensureMoreUnitsInquirySchema(db);
+await ensureInquiryShippingChoiceSchema(db);
 await ensureCancellationReviewSchema(db);
 await ensureWebPickupCashSchema(db);
 await ensurePaymentExceptionReviewSchema(db);
@@ -252,6 +254,9 @@ const server=Bun.serve({
 
     const authResponse = await handleAuth(req, url, db);
     if (authResponse) return authResponse;
+
+    const shippingChoiceResponse=await handleInquiryShippingChoices(req,url,db);
+    if(shippingChoiceResponse)return shippingChoiceResponse;
 
     const restockResponse = await handleRestock(req, url, db);
     if (restockResponse) return restockResponse;
