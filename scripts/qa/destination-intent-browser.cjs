@@ -32,6 +32,8 @@ const {chromium}=require('playwright');
    assert.equal(await f.locator('[name=destinationRegion] option').count(),country==='HN'?19:52);
    assert.equal(await f.locator('[name=destinationRegion]').inputValue(),'');
    assert.equal(await f.locator('[name=destinationCity]').inputValue(),'');
+   assert(!await f.locator('[name=destinationCityPick]').isVisible(),'no empty city dropdown before region');
+   assert(!await f.locator('[name=preferredCarrier]').isVisible(),'no extra carrier input until other');
    await f.locator('[name=destinationRegion]').selectOption(region);
    await f.locator('[name=destinationCityPick]').waitFor({state:'visible'});
    assert(await f.locator('[name=destinationCityPick] option').count()>1);
@@ -44,7 +46,7 @@ const {chromium}=require('playwright');
    await f.locator('[name=destinationCityPick]').selectOption('__other__');
    assert(await f.locator('[name=destinationCity]').isVisible());await f.locator('[name=destinationCity]').fill('Localidad no listada DEMO');
    await f.locator('[name=destinationCityPick]').selectOption(city);
-   assert(await f.locator('[name=destinationCity]').isDisabled());
+   assert(await f.locator('[name=destinationCity]').isDisabled());assert(!await f.locator('[name=destinationCity]').isVisible());
    await f.locator('[name=preferredCarrierPick]').selectOption('FedEx');assert(await f.locator('[name=preferredCarrier]').isDisabled());
    await f.locator('[name=preferredCarrierPick]').selectOption('__other__');await f.locator('[name=preferredCarrier]').fill('Paquetería DEMO');await f.locator('[name=preferredMode]').selectOption(country==='HN'?'CONSOLIDATED':'EXPRESS');
    // Adjust after entering destination: the single form and exact destination
