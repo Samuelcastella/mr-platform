@@ -135,7 +135,11 @@ const origin='http://127.0.0.1:37892';
   await p2.getByRole('heading',{name:'Carrito',exact:true}).waitFor();
   assert.equal(await p2.evaluate(()=>sessionStorage.getItem('mrCheckoutAttemptV1')),null);
   assert.equal(orderPosts,2);assert.equal(fulfillmentPosts,0);assert.equal(checkoutPosts,0);
-  await p2.locator('a[href="#/orders"]').first().click();
+  // The mobile header now discloses the full navigation on demand.
+  const menu=p2.getByRole('button',{name:'Abrir menú',exact:true});
+  if(await menu.isVisible())await menu.click();
+  await p2.locator('#topMenu a[href="#/orders"]').click();
+  await p2.waitForURL('**/#/orders');
   await p2.getByText('Cancelado',{exact:true}).first().waitFor();
   assert.equal(await p2.locator('.order-card').count(),1);
   console.log(kind+': expired reservation released, pending cart protected, history retained, no fulfillment/checkout/payment.');
