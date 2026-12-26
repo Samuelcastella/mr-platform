@@ -37,7 +37,25 @@ function result(row: any, replayed: boolean) {
   }}, replayed ? 200 : 201);
 }
 
-export async function submitMoreUnitsInquiry(req: Request, db: DB, data: InquiryData, requested: any) {
+function normalizeDeliveryIntent(value: any) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.kind !== "delivery_quote" ||
+      Object.keys(value).some(k=>!["kind","countryCode","countryName","region","city","preferredCarrier","preferredMode"].includes(k))) return null;
+  const readText=(v:unknown,min:number,max:number)=>typeof v==="string" && !/[\u0000-\u001f\u007f]/.test(v) &&
+    v.trim().length>=min && v.trim().length<=max ? v.trim() : null;
+  const countryCode=value.countryCode;
+  const suppliedCountry=readText(value.countryName,2,80);
+  const countryName=countryCode==="HN"?"Honduras":countryCode==="US"?"Estados Unidos":countryCode===null?suppliedCountry:null;
+  const city=readText(value.city,2,100),region=value.region==null||value.region===""?null:readText(value.region,2,100);
+  const preferredCarrier=value.preferredCarrier==null||value.preferredCarrier===""?null:readText(value.preferredCarrier,2,80);
+  const preferredMode=value.preferredMode==null?null:value.preferredMode;
+  if (preferredMode!==null&&!['CONSOLIDATED','STANDARD','EXPRESS','FLEXIBLE'].includes(preferredMode)) return null;
+  if (!countryName||countryName!==suppliedCountry||!city||
+      (value.region!=null&&value.region!==""&&!region)||
+      (value.preferredCarrier!=null&&value.preferredCarrier!==""&&!preferredCarrier)) return null;
+  return {kind:"delivery_quote",countryCode,countryName,region,city,preferredCarrier,preferredMode,quoteStatus:"pending"};
+}
+
+export async function submitMoreUnitsInquiry(req: Request, db: DB, data: InquiryData, requested: any, deliveryRoute=false) {
   const requestKey = (req.headers.get("idempotency-key") || "").toLowerCase();
   if (data.kind !== "product_request" || !data.productId ||
       !requested || typeof requested !== "object" || Array.isArray(requested)) {
@@ -49,7 +67,13 @@ export async function submitMoreUnitsInquiry(req: Request, db: DB, data: Inquiry
   if (!Number.isSafeInteger(totalQuantity) || totalQuantity < 1 || totalQuantity > 1000)
     return json({error:"invalid_requested_quantity"},400);
   if (requested.contactConsent !== true) return json({error:"contact_consent_required"},400);
-  const hash = createHash("sha256").update(JSON.stringify({ ...data, variantId, totalQuantity, contactConsent:true })).digest("hex");
+  if (!deliveryRoute && Object.hasOwn(requested,"deliveryIntent")) return json({error:"use_delivery_quote_endpoint"},400);
+  if (deliveryRoute && Object.keys(requested).some(k=>!["variantId","totalQuantity","contactConsent","deliveryIntent"].includes(k)))
+    return json({error:"invalid_delivery_intent"},400);
+  const deliveryIntent=deliveryRoute?normalizeDeliveryIntent(requested.deliveryIntent):null;
+  if (deliveryRoute && !deliveryIntent) return json({error:"invalid_delivery_intent"},400);
+  // No added field for the historical contract: identical old replays keep their hash.
+  const hash = createHash("sha256").update(JSON.stringify({ ...data, variantId, totalQuantity, contactConsent:true, ...(deliveryIntent?{deliveryIntent}:{}) })).digest("hex");
   const read = async () => (await db`
     SELECT id, public_token, status, created_at, updated_at, more_units::text AS more_units, more_units_hash
     FROM public_inquiries WHERE more_units_key=${requestKey} LIMIT 1
@@ -67,7 +91,7 @@ export async function submitMoreUnitsInquiry(req: Request, db: DB, data: Inquiry
   const v = variants[0], publicToken = crypto.randomUUID();
   const moreUnits = JSON.stringify({ variantId, productName:v.product_name, sku:v.sku,
     size:v.size||null,color:v.color||null,totalQuantity,quantityMeaning:"total_requested",
-    contactConsent:true });
+    contactConsent:true, ...(deliveryIntent?{deliveryIntent}:{}) });
   const metadata = JSON.stringify({ source:"storefront", requestedProduct:v.product_name,
     size:v.size||null,color:v.color||null,requestedQuantity:totalQuantity });
   const rows = await db`
