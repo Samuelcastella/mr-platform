@@ -1,0 +1,5 @@
+# M01: navegación móvil compacta y desplegable
+- Petición del propietario: reducir el espacio que ocupa el menú durante llamada/navegador, conservar el carrusel superior (Inicio, Catálogo, El mundo, Mis pedidos, Contacto) y los cinco accesos inferiores (Inicio, Catálogo, Marca, Cuenta, Carrito). La interfaz del anfitrión/navegador no es modificable por MR.
+- Móvil <=760: encabezado de una fila, logo, búsqueda con texto >=16 px, carrito y botón de menú accesible. Carrusel oculto por defecto; se abre mediante botón y se puede desplazar horizontalmente. Cierra al elegir, al tocar fuera, Escape, scroll descendente o cambio de ruta. Favoritos sigue accesible. No se retira ninguna ruta.
+- Barra inferior ligera, cinco enlaces originales, objetivos táctiles >=44 px, área segura de iPhone; en formulario de solicitud mantiene el comportamiento sin superposición del PR #191. Desktop conserva la navegación original.
+- No implica modificaciones de pedidos, inventario, pagos, API, tarifas ni datos de clientes.
