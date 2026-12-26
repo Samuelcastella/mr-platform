@@ -426,8 +426,19 @@ async function dashboard(url:URL,session:Session){
     <article class="item">
       <div class="item-head"><div><span class="pill ${Number(r.priority)>=2?"high":""}">${esc(labels[r.kind]||r.kind)}</span><h3>#${r.id} · ${esc(r.name)}</h3><div class="meta">${esc(r.contact)} · ${esc(r.country_code||"Sin país")} · ${new Date(r.created_at).toLocaleString("es-HN")}${r.product_name?" · "+esc(r.product_name):""}</div></div><span class="pill">${esc(labels[r.status]||r.status)}</span></div>
       <div class="message">${esc(r.message||"Sin mensaje")}</div>
-      ${r.more_units?.quantityMeaning==="total_requested"?`<div class="suggest"><b>Solicitud de cantidad total: ${Number(r.more_units.totalQuantity)} unidades</b><br>${esc(r.more_units.productName)} · SKU ${esc(r.more_units.sku)} · Talla ${esc(r.more_units.size||"—")} · Color ${esc(r.more_units.color||"—")}<br>${r.status==="new"?"Respuesta pendiente. ":""}Contacto autorizado solamente para esta solicitud; no es un pedido ni confirma stock, precio o plazo.</div>`:""}
+      ${r.more_units?.quantityMeaning==="total_requested"?`<div class="suggest"><b>Solicitud de cantidad total: ${Number(r.more_units.totalQuantity)} unidades</b><br>${esc(r.more_units.productName)} · SKU ${esc(r.more_units.sku)} · Talla ${esc(r.more_units.size||"—")} · Color ${esc(r.more_units.color||"—")}<br>${r.more_units_response?"Respuesta registrada. ":"Respuesta pendiente. "}Contacto autorizado solamente para esta solicitud; no es un pedido ni confirma stock, precio o plazo.</div>`:""}
 
+      ${r.more_units?.quantityMeaning==="total_requested"?`<div class="panel"><b>Respuesta al cliente</b>
+        ${r.more_units_response?`<p>Revisión ${Number(r.more_units_response.revision)} · ${esc(({confirmed:"Cantidad confirmada",unconfirmed:"Sin confirmar",unavailable:"No disponible"} as Record<string,string>)[r.more_units_response.availability]||"Sin confirmar")} · Cantidad total: ${esc(r.more_units_response.confirmedQuantity??"Sin confirmar")} · Precio unitario: ${r.more_units_response.unitPriceMinor==null?"Sin confirmar":esc(hnlMinor(r.more_units_response.unitPriceMinor))} · Fecha: ${esc(r.more_units_response.readyDate||"Sin confirmar")}</p><p>${esc(r.more_units_response.message||"")}</p>`:"<p>Sin respuesta registrada.</p>"}
+        ${canManageInquiries?`<form class="actions" method="post" action="/inquiries/${r.id}/more-units-response">
+        <input type="hidden" name="csrf" value="${esc(session.csrf)}"><input type="hidden" name="key" value="${crypto.randomUUID()}"><input type="hidden" name="expectedRevision" value="${Number(r.more_units_response?.revision||0)}">
+        <label>Disponibilidad<select name="availability" required><option value="">Seleccionar</option><option value="confirmed">Cantidad confirmada</option><option value="unconfirmed">Aún no confirmada</option><option value="unavailable">No disponible</option></select></label>
+        <label>Cantidad total confirmada (no adicional)<input type="number" name="quantity" min="1" max="${Number(r.more_units.totalQuantity)}" step="1"></label>
+        <label>Precio por unidad HNL (opcional)<input name="unitPrice" inputmode="decimal" placeholder="Sin confirmar"></label>
+        <label>Fecha de disponibilidad confirmada (opcional)<input type="date" name="readyDate"></label>
+        <label>Mensaje visible para el cliente (opcional)<textarea name="message" maxlength="500"></textarea></label>
+        <label><input type="checkbox" name="confirmed" value="yes" required> Confirmo que esta respuesta es verificable. No reserva ni genera pedido, pago o mensaje externo.</label>
+        <button>Registrar respuesta visible</button></form><p>Si no confirmas unidades, deja cantidad, precio y fecha vacíos.</p>`:"<p>Solo consulta.</p>"}</div>`:""}
       <div class="suggest"><b>Acción sugerida:</b> ${esc(suggestedAction(r.kind))}</div>
       <details><summary class="meta">Datos estructurados</summary><pre class="meta">${esc(JSON.stringify(r.metadata||{},null,2))}</pre></details>
       ${(historyBy.get(Number(r.id))||[]).length?`<details><summary class="meta">Historial interno</summary>${(historyBy.get(Number(r.id))||[]).map((h:any)=>`<div class="meta" style="padding:6px 0;border-bottom:1px solid #eee5d9"><b>${esc(h.actor)}</b> · ${esc(labels[h.from_status]||h.from_status||"—")} → ${esc(labels[h.to_status]||h.to_status||"—")} · ${new Date(h.created_at).toLocaleString("es-HN")}${h.note?`<br>${esc(h.note)}`:""}</div>`).join("")}</details>`:""}
@@ -4310,6 +4321,25 @@ ${schedules}<p><a href="/credit">Nueva simulación</a></p>`,session));
       if(result.response?.status===404)return html("Solicitud no encontrada",404);
       if(!result.response?.ok)return html("No se pudo crear la oportunidad",502);
       return redirect("/");
+    }
+
+    const responseMatch=url.pathname.match(/^\/inquiries\/(\d+)\/more-units-response$/);
+    if(responseMatch&&req.method==="POST"){
+      const fd=await req.formData();
+      if(!requireFormCsrf(fd,session))return html("Solicitud inválida",403);
+      const availability=String(fd.get("availability")||""),quantityRaw=String(fd.get("quantity")||"").trim();
+      const price=String(fd.get("unitPrice")||"").trim().replace(",",".");
+      if(price&&!/^\d{1,7}(\.\d{1,2})?$/.test(price))return html("Precio inválido",400);
+      if(availability!=="confirmed"&&quantityRaw)return html("Deja la cantidad vacía si no está confirmada",400);
+      const unitPriceMinor=price?Number(price.split(".")[0])*100+Number((price.split(".")[1]||"").padEnd(2,"0")):null;
+      const result=await api(`/v1/internal/inquiries/${Number(responseMatch[1])}/more-units-response`,{
+        method:"POST",cookieHeader:session.cookieHeader,csrf:session.csrf,idempotencyKey:String(fd.get("key")||""),
+        body:{availability,quantity:availability==="unavailable"?0:quantityRaw?Number(quantityRaw):null,unitPriceMinor,
+          readyDate:String(fd.get("readyDate")||"")||null,message:String(fd.get("message")||"")||null,
+          expectedRevision:Number(fd.get("expectedRevision")),confirmed:fd.get("confirmed")==="yes"}
+      });
+      if(!result.response?.ok)return html(result.response?.status===409?"La respuesta cambió. Regresa y revisa la versión vigente.":"No se pudo registrar la respuesta",result.response?.status||502);
+      return redirect("/?kind=product_request");
     }
 
     const updateMatch=url.pathname.match(/^\/inquiries\/(\d+)\/update$/);

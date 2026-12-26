@@ -55,6 +55,52 @@ try{
  const resp=await fetch(center+"/?kind=product_request",{headers:{cookie}});assert.equal(resp.status,200);const html=await resp.text();
  for(const n of [4,6,12,5,9,7])assert(html.includes("Solicitud de cantidad total: "+n+" unidades"),"Control Center quantity "+n);
  assert(html.includes("Respuesta pendiente.")&&html.includes("DEMO-7")&&html.includes("Contacto autorizado solamente para esta solicitud"));
+ const csrf=cookie.match(/mrcc_csrf=([^;]+)/)?.[1];assert(csrf);
+ const staffCookie=cookie.match(/mrstaff=([^;]+)/)?.[0];assert(staffCookie);
+ const inquiry=two[0].body.inquiry;
+ const path=api+"/v1/internal/inquiries/"+inquiry.id+"/more-units-response";
+ const responseBody={availability:"confirmed",quantity:4,unitPriceMinor:3125,readyDate:"2030-01-15",message:"DEMO literal",expectedRevision:0,confirmed:true};
+ const reply=async(body:any,key=crypto.randomUUID(),headers:any={cookie:staffCookie,"x-csrf-token":csrf})=>{
+   const res=await fetch(path,{method:"POST",headers:{"content-type":"application/json","idempotency-key":key,...headers},body:JSON.stringify(body)});return {status:res.status,body:await res.json()};
+ };
+ assert.equal((await reply(responseBody,crypto.randomUUID(),{})).status,401);
+ assert.equal((await reply(responseBody,crypto.randomUUID(),{cookie:staffCookie})).status,403);
+ assert.equal((await reply(responseBody,crypto.randomUUID(),{"x-internal-key":e.INTERNAL_API_TOKEN})).status,403);
+ const readOnlyEmail="readonly-more-units@example.test",readOnlyPassword="QA-"+crypto.randomUUID()+"-9x!";
+ const readOnlyHash=await Bun.password.hash(readOnlyPassword,{algorithm:"argon2id"});
+ const [readOnly]=await db`INSERT INTO staff_users(email_normalized,display_name,password_hash,status,email_verified_at) VALUES(${readOnlyEmail},'DEMO lector',${readOnlyHash},'ACTIVE',NOW()) RETURNING id`;
+ const [readRole]=await db`INSERT INTO roles(code,name) VALUES('DEMO_MORE_UNITS_READER','DEMO lector') RETURNING id`;
+ await db`INSERT INTO role_permissions(role_id,permission_code) VALUES(${readRole.id},'inquiries.read')`;
+ await db`INSERT INTO user_role_assignments(user_id,role_id,scope_type) VALUES(${readOnly.id},${readRole.id},'GLOBAL')`;
+ const readLogin=await fetch(center+"/login",{method:"POST",redirect:"manual",body:new URLSearchParams({email:readOnlyEmail,password:readOnlyPassword})});
+ assert.equal(readLogin.status,303);const roCookie=readLogin.headers.getSetCookie().map(x=>x.split(";")[0]).join("; ");
+ assert.equal((await reply(responseBody,crypto.randomUUID(),{cookie:roCookie.match(/mrstaff=([^;]+)/)?.[0],"x-csrf-token":roCookie.match(/mrcc_csrf=([^;]+)/)?.[1]})).status,403);
+
+ assert.equal((await reply({...responseBody,quantity:8})).status,400);
+ assert.equal((await reply({...responseBody,confirmed:false})).status,400);
+ const requestKey=crypto.randomUUID();
+ const replay=await Promise.all([reply(responseBody,requestKey),reply(responseBody,requestKey)]);
+ assert.deepEqual(replay.map(x=>x.status).sort(),[200,201]);
+ assert.equal(replay[0].body.response.totalPriceMinor,12500);
+ assert.equal((await reply({...responseBody,quantity:3},requestKey)).status,409);
+ assert.equal((await reply(responseBody)).status,409);
+ const noToken=await request("/api/v1/inquiries/"+inquiry.id);assert.equal(noToken.status,401);
+ assert.equal((await request("/api/v1/inquiries/"+inquiry.id+"?token="+crypto.randomUUID())).status,404);
+ await db`UPDATE public_inquiries SET internal_notes='DEMO PRIVATE NOTE' WHERE id=${inquiry.id}`;
+ const publicReply=await request("/api/v1/inquiries/"+inquiry.id+"?token="+inquiry.token);
+ assert.equal(publicReply.body.inquiry.moreUnitsResponse.confirmedQuantity,4);assert.equal(publicReply.body.inquiry.moreUnits.totalQuantity,7);
+ assert(!JSON.stringify(publicReply.body).includes("DEMO PRIVATE NOTE"));assert(!JSON.stringify(publicReply.body).includes("generic@example.test"));assert(!("contact" in publicReply.body.inquiry));assert(!("internalNotes" in publicReply.body.inquiry));
+ const declined=await reply({availability:"unavailable",quantity:0,unitPriceMinor:null,readyDate:null,expectedRevision:1,confirmed:true});
+ assert.equal(declined.status,201);assert.equal(declined.body.response.confirmedQuantity,0);
+ const history=await db`SELECT count(*)::int AS n FROM more_units_responses WHERE inquiry_id=${inquiry.id}`;assert.equal(history[0].n,2);
+ const raceBody={availability:"unconfirmed",quantity:null,unitPriceMinor:null,readyDate:null,expectedRevision:2,confirmed:true};
+ const race=await Promise.all([reply(raceBody),reply({...raceBody,message:"DEMO revisión concurrente"})]);
+ assert.deepEqual(race.map(x=>x.status).sort(),[201,409]);
+ const finalHistory=await db`SELECT count(*)::int AS n FROM more_units_responses WHERE inquiry_id=${inquiry.id}`;assert.equal(finalHistory[0].n,3);
+ const finalReply=await request("/api/v1/inquiries/"+inquiry.id+"?token="+inquiry.token);const finalResponse=finalReply.body.inquiry.moreUnitsResponse;assert.equal(finalResponse.availability,"unconfirmed");assert.equal(finalResponse.confirmedQuantity,null);assert.equal(finalResponse.unitPriceMinor,null);assert.equal(finalResponse.totalPriceMinor,null);assert.equal(finalResponse.readyDate,null);
+
+ const refs=await db`SELECT id,public_token AS token,kind,status,created_at AS "createdAt",updated_at AS "updatedAt",true AS "quantityRequest" FROM public_inquiries WHERE more_units IS NOT NULL ORDER BY id LIMIT 2`;
+ const responseBrowser=launch(["node","scripts/qa/more-units-response-browser.cjs"],{...common,MR_REPLY_REFS:JSON.stringify(refs),MR_REPLY_EMAIL:email,MR_REPLY_PASSWORD:password});assert.equal(await responseBrowser.exited,0);
  assert.equal(await counts(),before,"orders, payments, reservations, inventory and movements unchanged");
  console.log("PASS API/DB/Control Center: validation 7 rejected, concurrent replay 1 row, changed data 409, generic request preserved, six structured requests visible, no commerce mutation");
 }finally{for(const p of workers)p.kill();await db.close()}

@@ -1,5 +1,5 @@
 import {ensurePickupHoldSchema,handlePickupHoldQueue,pickupHoldPolicyActive,sweepPickupHolds} from "./pickup-holds";
-import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry } from "./more-units-inquiries";
+import { ensureMoreUnitsInquirySchema, submitMoreUnitsInquiry, decodeMoreUnits } from "./more-units-inquiries";
 import {ensurePaidCancellationSchema} from "./paid-cancellation";
 import { ensureCatalogPhotos, photoResource, serveCatalogPhoto } from "./catalog-photos";
 import { handleCredit } from "./credit-routes";
@@ -163,7 +163,6 @@ ON public_inquiries(public_token) WHERE public_token IS NOT NULL`;
 await db`
 CREATE INDEX IF NOT EXISTS idx_public_inquiries_status_created
 ON public_inquiries(status, created_at DESC)`;
-await ensureMoreUnitsInquirySchema(db);
 
 await db`
 CREATE TABLE IF NOT EXISTS public_events (
@@ -185,6 +184,7 @@ await ensureCheckoutSchema(db);
 await ensureSimulatedWebhookSchema(db);
 await ensureFulfillmentSchema(db);
 await ensureAuthSchema(db);
+await ensureMoreUnitsInquirySchema(db);
 await ensureCancellationReviewSchema(db);
 await ensureWebPickupCashSchema(db);
 await ensurePaymentExceptionReviewSchema(db);
@@ -494,7 +494,7 @@ const server=Bun.serve({
       if (!token) return json({ error: "token_required" }, 401);
 
       const rows = await db`
-        SELECT i.id, i.kind, i.status, i.created_at, i.updated_at,
+        SELECT i.id, i.kind, i.status, i.created_at, i.updated_at, i.more_units::text AS more_units, i.more_units_response::text AS more_units_response,
                p.id AS product_id, p.name AS product_name, p.slug AS product_slug
         FROM public_inquiries i
         LEFT JOIN products p ON p.id = i.product_id
@@ -510,6 +510,7 @@ const server=Bun.serve({
           status: row.status,
           createdAt: row.created_at,
           updatedAt: row.updated_at,
+          moreUnits: decodeMoreUnits(row.more_units), moreUnitsResponse: decodeMoreUnits(row.more_units_response),
           product: row.product_id ? { id: row.product_id, name: row.product_name, slug: row.product_slug } : null
         }
       });
